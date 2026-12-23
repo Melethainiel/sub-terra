@@ -15,6 +15,20 @@ public static class Settings
 
     private const string AudioSection = "audio";
 
+    /// <summary>How much the renderer is asked for. The drawing — ink, paint, flat light —
+    /// is the same at every level; what goes is the light bouncing about in it.</summary>
+    public enum QualityLevel
+    {
+        Low,
+        Medium,
+        High,
+    }
+
+    private static QualityLevel _quality = QualityLevel.High;
+
+    /// <summary>Raised when the player changes <see cref="Quality"/>, for a world already on screen.</summary>
+    public static event Action? QualityChanged;
+
     private static bool _loaded;
 
     private static bool _fullscreen;
@@ -78,6 +92,48 @@ public static class Settings
         }
     }
 
+    public static QualityLevel Quality
+    {
+        get { Load(); return _quality; }
+        set
+        {
+            Load();
+            _quality = value;
+            Save();
+            ApplyQuality();
+            QualityChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Goes through a quality without writing it down as the player's choice —
+    /// for the dev tools.</summary>
+    internal static void TryQuality(QualityLevel quality)
+    {
+        Load();
+        _quality = quality;
+        ApplyQuality();
+        QualityChanged?.Invoke();
+    }
+
+    /// <summary>The smoothing of edges, and how many pixels are worked out for each one shown.</summary>
+    public static void ApplyQuality()
+    {
+        Load();
+
+        if (Engine.GetMainLoop() is SceneTree { Root: { } window })
+        {
+            window.UseDebanding = true;
+            window.Msaa3D = _quality switch
+            {
+                QualityLevel.High => Viewport.Msaa.Msaa4X,
+                QualityLevel.Medium => Viewport.Msaa.Msaa2X,
+                _ => Viewport.Msaa.Disabled,
+            };
+            window.ScreenSpaceAA = _quality == QualityLevel.Low ? Viewport.ScreenSpaceAAEnum.Disabled : Viewport.ScreenSpaceAAEnum.Fxaa;
+            window.Scaling3DScale = _quality == QualityLevel.Low ? 0.75f : 1f;
+        }
+    }
+
     public static bool DefaultViewIsFps
     {
         get { Load(); return _defaultViewIsFps; }
@@ -92,6 +148,7 @@ public static class Settings
         DisplayServer.WindowSetMode(_fullscreen
             ? DisplayServer.WindowMode.Fullscreen
             : DisplayServer.WindowMode.Windowed);
+        ApplyQuality();
     }
 
     private static void Load()
@@ -113,6 +170,7 @@ public static class Settings
 
         _fullscreen = (bool)file.GetValue(Section, "fullscreen", _fullscreen);
         _defaultViewIsFps = (bool)file.GetValue(Section, "default_view_fps", _defaultViewIsFps);
+        _quality = (QualityLevel)Mathf.Clamp((int)file.GetValue(Section, "quality", (int)_quality), 0, 2);
 
         foreach (var (bus, _, fallback) in Buses)
         {
@@ -125,6 +183,7 @@ public static class Settings
         var file = new ConfigFile();
         file.SetValue(Section, "fullscreen", _fullscreen);
         file.SetValue(Section, "default_view_fps", _defaultViewIsFps);
+        file.SetValue(Section, "quality", (int)_quality);
 
         foreach (var (bus, volume) in _volumes)
         {

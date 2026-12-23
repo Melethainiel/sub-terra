@@ -4,32 +4,27 @@ using SubTerra.Presentation;
 namespace SubTerra.App;
 
 /// <summary>
-/// The accueil: the temple's mouth painted behind three doors — Solo, Coopératif,
-/// Réglages. Nothing here decides anything about a game; it only sends the player
-/// on to whichever screen answers that door.
+/// The accueil: the party round its fire, the Guardian behind, and the doors — Solo,
+/// Coopératif, Réglages. Nothing here decides anything about a game; it only sends the
+/// player on to whichever screen answers that door.
 /// </summary>
 public partial class Home : Control
 {
-    private static readonly Color LinkColor = Color.Color8(216, 198, 171);
-    private static readonly Color LinkGold = Color.Color8(247, 192, 69);
-
-    private readonly List<(Button Button, Label Mark)> _links = [];
+    private const float MenuWidth = 330f;
 
     public override void _Ready()
     {
         Settings.Apply();
         Audio.Instance?.Menu();
 
-        var art = new TitleArt();
-        art.SetAnchorsPreset(LayoutPreset.FullRect);
-        AddChild(art);
+        AddChild(new TitleScene());
+        AddChild(BuildShade());
 
-        var stage = new VBoxContainer
-        {
-            Alignment = BoxContainer.AlignmentMode.Center,
-        };
-        stage.SetAnchorsPreset(LayoutPreset.FullRect);
-        stage.AddThemeConstantOverride("separation", 56);
+        var stage = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        stage.SetAnchorsAndOffsetsPreset(LayoutPreset.LeftWide);
+        stage.OffsetLeft = 96f;
+        stage.OffsetRight = 96f + 520f;
+        stage.AddThemeConstantOverride("separation", 34);
         AddChild(stage);
 
         stage.AddChild(BuildBrand());
@@ -38,35 +33,57 @@ public partial class Home : Control
         AddChild(BuildFooter());
     }
 
+    /// <summary>The dark gathers on the side the words are on.</summary>
+    private static Control BuildShade()
+    {
+        var shade = new TextureRect
+        {
+            MouseFilter = MouseFilterEnum.Ignore,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            TextureFilter = TextureFilterEnum.Linear,
+            Texture = new GradientTexture2D
+            {
+                Gradient = new Gradient
+                {
+                    Offsets = [0f, 0.34f, 0.62f],
+                    Colors = [new Color(0.05f, 0.025f, 0.05f, 0.88f), new Color(0.05f, 0.025f, 0.05f, 0.55f), new Color(0.05f, 0.025f, 0.05f, 0f)],
+                },
+                Width = 256,
+                Height = 4,
+            },
+        };
+        shade.SetAnchorsPreset(LayoutPreset.FullRect);
+        return shade;
+    }
+
     private static Control BuildBrand()
     {
-        var box = new VBoxContainer
-        {
-            Alignment = BoxContainer.AlignmentMode.Center,
-            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
-        };
-        box.AddThemeConstantOverride("separation", 4);
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", -14);
 
-        var title = new Label
+        foreach (var (word, size, colour) in new[] { ("SUB", 118, Paper.OnDark), ("TERRA II", 118, Palette.Unknown) })
         {
-            Text = "SUB TERRA II",
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        title.AddThemeColorOverride("font_color", Color.Color8(246, 234, 210));
-        title.AddThemeColorOverride("font_outline_color", Palette.LavaGlow with { A = 0.55f });
-        title.AddThemeConstantOverride("outline_size", 10);
-        title.AddThemeFontSizeOverride("font_size", 52);
+            var title = Paper.Title(word, size, colour);
+            title.AddThemeFontOverride("font", Paper.Heavy);
+            title.AddThemeColorOverride("font_outline_color", Paper.BorderLine);
+            title.AddThemeConstantOverride("outline_size", 18);
+            title.AddThemeColorOverride("font_shadow_color", new Color("a5301a"));
+            title.AddThemeConstantOverride("shadow_offset_x", 4);
+            title.AddThemeConstantOverride("shadow_offset_y", 7);
+            title.AddThemeConstantOverride("shadow_outline_size", 18);
+            title.AddThemeConstantOverride("line_spacing", -20);
+            box.AddChild(title);
+        }
 
-        var subtitle = new Label
-        {
-            Text = "Au bord de l'enfer",
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        subtitle.AddThemeColorOverride("font_color", Color.Color8(227, 180, 131));
-        subtitle.AddThemeFontSizeOverride("font_size", 20);
-
-        box.AddChild(title);
-        box.AddChild(subtitle);
+        var subtitle = Paper.Title("Au bord de l'enfer", 34, Paper.OnDark);
+        subtitle.AddThemeColorOverride("font_outline_color", Paper.BorderLine);
+        subtitle.AddThemeConstantOverride("outline_size", 10);
+        var under = new MarginContainer();
+        under.AddThemeConstantOverride("margin_top", 26);
+        under.AddThemeConstantOverride("margin_left", 6);
+        under.AddChild(subtitle);
+        box.AddChild(under);
         return box;
     }
 
@@ -74,15 +91,15 @@ public partial class Home : Control
     {
         var menu = new VBoxContainer
         {
-            Alignment = BoxContainer.AlignmentMode.Center,
-            SizeFlagsHorizontal = SizeFlags.ShrinkCenter,
+            CustomMinimumSize = new Vector2(MenuWidth, 0f),
+            SizeFlagsHorizontal = SizeFlags.ShrinkBegin,
         };
-        menu.AddThemeConstantOverride("separation", 20);
+        menu.AddThemeConstantOverride("separation", 14);
 
         // A game left mid-way, if one still replays: it comes first.
         if (SaveGame.Read() is { } saved)
         {
-            menu.AddChild(BuildLink("Reprendre la partie", () =>
+            menu.AddChild(BuildDoor("Reprendre la partie", "round", () =>
             {
                 Session.Resume = saved;
                 Session.Party = [.. saved.Party.Select(sheet => new Session.Seat(sheet, Session.HostPeer))];
@@ -95,132 +112,67 @@ public partial class Home : Control
             }));
         }
 
-        menu.AddChild(BuildLink("Solo", () =>
+        menu.AddChild(BuildDoor("Solo", "explore", () =>
         {
             Session.RequestedMode = Session.LobbyMode.Solo;
             GetTree().ChangeSceneToFile("res://scenes/app/Lobby.tscn");
         }));
 
-        menu.AddChild(BuildLink("Coopératif", () =>
+        menu.AddChild(BuildDoor("Coopératif", "leader", () =>
         {
             Session.RequestedMode = Session.LobbyMode.Coop;
             GetTree().ChangeSceneToFile("res://scenes/app/Lobby.tscn");
         }));
 
-        menu.AddChild(BuildLink("Réglages", () =>
+        menu.AddChild(BuildDoor("Réglages", "dig", () =>
             GetTree().ChangeSceneToFile("res://scenes/app/SettingsScreen.tscn")));
 
         return menu;
     }
 
-    /// <summary>One door: a bare line of text that lights up gold and grows a
-    /// diamond mark to its left on hover, so the whole menu stays free of any card
-    /// or border the painted scene behind it would only have to fight for room.</summary>
-    private Control BuildLink(string label, Action onChosen)
+    /// <summary>One door: a card with its drawing, that slides forward under the pointer.</summary>
+    private static Control BuildDoor(string label, string icon, Action onChosen)
     {
-        var row = new HBoxContainer
+        var place = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
+        var door = Paper.Button(label, onChosen, 30, horizontal: 20f, vertical: 9f);
+        door.Alignment = HorizontalAlignment.Left;
+        door.Icon = Paper.Drawing(icon);
+        door.TextureFilter = TextureFilterEnum.LinearWithMipmaps;
+        door.AddThemeConstantOverride("icon_max_width", 36);
+        door.AddThemeConstantOverride("h_separation", 16);
+        place.AddChild(door);
+
+        void Slide(int to)
         {
-            Alignment = BoxContainer.AlignmentMode.Center,
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-        row.AddThemeConstantOverride("separation", 8);
-
-        var mark = new Label { Text = "◆", Modulate = Colors.White with { A = 0f } };
-        mark.AddThemeColorOverride("font_color", LinkGold);
-        mark.AddThemeFontSizeOverride("font_size", 16);
-
-        var button = new Button
-        {
-            Text = label,
-            FocusMode = FocusModeEnum.None,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-        };
-        // The same margins whether underlined or not: a hover that changed the
-        // button's size re-laid the row under the pointer and clipped the last letter.
-        button.AddThemeStyleboxOverride("normal", Underline(Colors.Transparent));
-        button.AddThemeStyleboxOverride("hover", Underline(LinkGold));
-        button.AddThemeStyleboxOverride("pressed", Underline(LinkGold));
-        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        button.AddThemeFontSizeOverride("font_size", 30);
-
-        // The torch's beam in the painting runs behind the menu: an outline keeps the
-        // words legible where it does.
-        button.AddThemeConstantOverride("outline_size", 8);
-        button.AddThemeColorOverride("font_outline_color", new Color(0.06f, 0.03f, 0.02f, 0.85f));
-
-        foreach (var state in new[] { "font_color", "font_pressed_color" })
-        {
-            button.AddThemeColorOverride(state, LinkColor);
+            var tween = place.CreateTween();
+            tween.TweenMethod(Callable.From((int x) =>
+            {
+                place.AddThemeConstantOverride("margin_left", x);
+                place.AddThemeConstantOverride("margin_right", -x);
+            }), place.GetThemeConstant("margin_left"), to, 0.12f);
         }
 
-        button.AddThemeColorOverride("font_hover_color", LinkGold);
-
-        button.MouseEntered += () => mark.Modulate = Colors.White;
-        button.MouseExited += () => mark.Modulate = Colors.White with { A = 0f };
-        button.Pressed += onChosen;
-
-        // The mark takes room even while hidden; the same room on the other side keeps
-        // each word on the menu's centre line.
-        var balance = new Control { MouseFilter = MouseFilterEnum.Ignore };
-        mark.Resized += () => balance.CustomMinimumSize = mark.Size;
-
-        row.AddChild(mark);
-        row.AddChild(button);
-        row.AddChild(balance);
-        _links.Add((button, mark));
-        return row;
+        door.MouseEntered += () => Slide(14);
+        door.MouseExited += () => Slide(0);
+        return place;
     }
-
-    private static StyleBoxFlat Underline(Color line) => new()
-    {
-        BgColor = Colors.Transparent,
-        BorderColor = line,
-        BorderWidthBottom = 2,
-        ContentMarginLeft = 4,
-        ContentMarginRight = 4,
-        ContentMarginTop = 2,
-        ContentMarginBottom = 6,
-    };
 
     private Control BuildFooter()
     {
-        // Anchored to the bottom edge and grown upwards from it: left to grow down, the
-        // bar — and the only Quitter button — sat just below the screen.
-        var bar = new MarginContainer { GrowVertical = GrowDirection.Begin };
+        // Anchored to the bottom edge and grown upwards from it, or it would sit below
+        // the screen.
+        var bar = new MarginContainer { GrowVertical = GrowDirection.Begin, MouseFilter = MouseFilterEnum.Ignore };
         bar.SetAnchorsAndOffsetsPreset(LayoutPreset.BottomWide, LayoutPresetMode.Minsize);
-        bar.AddThemeConstantOverride("margin_left", 40);
+        bar.AddThemeConstantOverride("margin_left", 98);
         bar.AddThemeConstantOverride("margin_right", 40);
         bar.AddThemeConstantOverride("margin_bottom", 26);
 
-        var row = new HBoxContainer();
+        var row = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        row.AddChild(Paper.Link("Quitter", () => GetTree().Quit(), 22));
+        row.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore });
 
-        var quit = new Button
-        {
-            Text = "Quitter",
-            Flat = true,
-            FocusMode = FocusModeEnum.None,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-        };
-        quit.AddThemeStyleboxOverride("normal", new StyleBoxEmpty());
-        quit.AddThemeStyleboxOverride("hover", new StyleBoxEmpty());
-        quit.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        quit.AddThemeFontSizeOverride("font_size", 13);
-        quit.AddThemeColorOverride("font_color", LinkColor with { A = 0.75f });
-        quit.AddThemeColorOverride("font_hover_color", LinkGold);
-        quit.Pressed += () => GetTree().Quit();
-
-        var spacer = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-
-        var colophon = new Label
-        {
-            Text = $"Sub Terra II — Au bord de l'enfer · édition numérique · v{ProjectSettings.GetSetting("application/config/version")}",
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        colophon.AddThemeFontSizeOverride("font_size", 12);
-        colophon.AddThemeColorOverride("font_color", LinkColor with { A = 0.55f });
-
-        row.AddChild(quit);
-        row.AddChild(spacer);
+        var colophon = Paper.Text($"Édition numérique · v{ProjectSettings.GetSetting("application/config/version")}", 16, Paper.OnDark with { A = 0.65f });
+        colophon.VerticalAlignment = VerticalAlignment.Center;
         row.AddChild(colophon);
         bar.AddChild(row);
         return bar;

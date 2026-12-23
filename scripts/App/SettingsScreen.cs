@@ -4,18 +4,17 @@ using SubTerra.Presentation;
 namespace SubTerra.App;
 
 /// <summary>
-/// Réglages: only what already does something in this build. Plein écran and the
-/// vue par défaut are real and saved; the commands card underneath is a straight
-/// reprint of <see cref="ActionCards"/>, the same data the HUD's own Actions card
-/// draws from, plus the two keys no card carries — <c>V</c> and Échap.
+/// Réglages: only what already does something in this build. Plein écran, the quality of
+/// the picture and the vue par défaut are real and saved; the commands card underneath is a straight
+/// reprint of <see cref="ActionCards"/>, the same data the HUD deals its
+/// hand from, plus the keys no card carries.
 /// </summary>
 public partial class SettingsScreen : Control
 {
-    /// <summary>The two bindings <see cref="ActionCards"/> doesn't carry, because
-    /// they're not action-card presses — a view toggle and a cancel.</summary>
+    /// <summary>The bindings <see cref="ActionCards"/> doesn't carry, because they're not
+    /// card presses.</summary>
     private static readonly (string Key, string Label)[] ExtraKeys =
     [
-        ("1 / 2", "Capacités de l'Explorateur dont c'est le tour"),
         ("Molette / + −", "Zoomer la vue du dessus"),
         ("Flèches", "Déplacer la vue zoomée (ou clic du milieu)"),
         ("V", "Basculer vue FPS ↔ vue du dessus"),
@@ -25,13 +24,15 @@ public partial class SettingsScreen : Control
 
     private Control _viewRow = null!;
 
+    private Control _qualityRow = null!;
+
+    private Label _qualityNote = null!;
+
     public override void _Ready()
     {
         Audio.Instance?.Menu();
 
-        var background = new ColorRect { Color = Paper.Field, MouseFilter = MouseFilterEnum.Ignore };
-        background.SetAnchorsPreset(LayoutPreset.FullRect);
-        AddChild(background);
+        AddChild(Paper.Backdrop());
 
         var margin = new MarginContainer();
         margin.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -48,67 +49,37 @@ public partial class SettingsScreen : Control
         stage.AddChild(BuildHeader());
 
         var sections = new HBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
-        sections.AddThemeConstantOverride("separation", 24);
+        sections.AddThemeConstantOverride("separation", 26);
         stage.AddChild(sections);
 
-        sections.AddChild(BuildDisplaySection());
-        sections.AddChild(BuildSoundSection());
+        var left = new VBoxContainer { CustomMinimumSize = new Vector2(500f, 0f) };
+        left.AddThemeConstantOverride("separation", 26);
+        left.AddChild(BuildDisplaySection());
+        left.AddChild(BuildSoundSection());
+        sections.AddChild(left);
         sections.AddChild(BuildCommandsSection());
     }
 
     private Control BuildHeader()
     {
         var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 16);
-
-        var back = new Button
-        {
-            Text = "‹ Accueil",
-            Flat = true,
-            FocusMode = FocusModeEnum.None,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-        };
-        back.AddThemeStyleboxOverride("normal", new StyleBoxEmpty());
-        back.AddThemeStyleboxOverride("hover", new StyleBoxEmpty());
-        back.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        back.AddThemeFontSizeOverride("font_size", 14);
-        back.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.62f });
-        back.AddThemeColorOverride("font_hover_color", Paper.Sienna);
-        back.Pressed += () => GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn");
-
-        var title = new Label { Text = "Réglages" };
-        title.AddThemeColorOverride("font_color", Paper.Ink);
-        title.AddThemeFontSizeOverride("font_size", 30);
-
-        row.AddChild(back);
-        row.AddChild(title);
+        row.AddThemeConstantOverride("separation", 22);
+        row.AddChild(Paper.Link("‹ Accueil", () => GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn"), 22));
+        row.AddChild(Paper.Title("Réglages", 48, Paper.OnDark));
         return row;
     }
 
     private static (PanelContainer Panel, VBoxContainer Column) BuildCard(string heading, Color accent)
     {
-        var panel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
-        panel.AddThemeStyleboxOverride("panel", Paper.CardStyle());
-        panel.Material = Paper.Grain;
-
-        var margin = new MarginContainer();
-        margin.AddThemeConstantOverride("margin_left", 22);
-        margin.AddThemeConstantOverride("margin_right", 22);
-        margin.AddThemeConstantOverride("margin_top", 18);
-        margin.AddThemeConstantOverride("margin_bottom", 18);
-        panel.AddChild(margin);
+        var panel = Paper.Sheet(26f, 20f, lift: 7f);
+        panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
 
         var col = new VBoxContainer();
-        col.AddThemeConstantOverride("separation", 12);
-        margin.AddChild(col);
+        col.AddThemeConstantOverride("separation", 11);
+        panel.AddChild(col);
 
-        var title = new Label { Text = heading };
-        title.AddThemeColorOverride("font_color", Paper.Ink);
-        title.AddThemeFontSizeOverride("font_size", 20);
-        col.AddChild(title);
-
-        var rule = new ColorRect { Color = accent, CustomMinimumSize = new Vector2(0, 3) };
-        col.AddChild(rule);
+        col.AddChild(Paper.Title(heading, 30, Paper.Sienna));
+        col.AddChild(new ColorRect { Color = accent.Darkened(0.1f), CustomMinimumSize = new Vector2(0, 4) });
 
         return (panel, col);
     }
@@ -117,52 +88,42 @@ public partial class SettingsScreen : Control
     {
         var (panel, col) = BuildCard("Affichage", Palette.Unknown);
 
-        var fullscreenRow = new HBoxContainer();
-        fullscreenRow.AddThemeConstantOverride("separation", 10);
+        var fullscreen = new HBoxContainer();
+        fullscreen.AddThemeConstantOverride("separation", 12);
+        fullscreen.AddChild(Paper.Checkbox(Settings.Fullscreen, on => Settings.Fullscreen = on));
+        fullscreen.AddChild(Paper.Text("Plein écran", 18));
+        col.AddChild(fullscreen);
 
-        fullscreenRow.AddChild(Paper.Checkbox(Settings.Fullscreen, on => Settings.Fullscreen = on));
+        col.AddChild(Paper.Title("Qualité de l'image", 20));
+        _qualityRow = new MarginContainer();
+        col.AddChild(_qualityRow);
+        _qualityNote = Note("");
+        col.AddChild(_qualityNote);
+        RebuildQualityRow();
 
-        var fullscreenLabel = new Label { Text = "Plein écran" };
-        fullscreenLabel.AddThemeColorOverride("font_color", Paper.Ink);
-        fullscreenLabel.AddThemeFontSizeOverride("font_size", 13);
-        fullscreenRow.AddChild(fullscreenLabel);
-
-        col.AddChild(fullscreenRow);
-
-        var viewLabel = new Label { Text = "Vue par défaut" };
-        viewLabel.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.7f });
-        viewLabel.AddThemeFontSizeOverride("font_size", 12);
-        col.AddChild(viewLabel);
-
+        col.AddChild(Paper.Title("Vue par défaut", 20));
         _viewRow = new MarginContainer();
         col.AddChild(_viewRow);
         RebuildViewRow();
-
-        var note = new Label
-        {
-            Text = "V bascule entre les deux en cours de partie.",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-        };
-        note.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.45f });
-        note.AddThemeFontSizeOverride("font_size", 11);
-        col.AddChild(note);
+        col.AddChild(Note("V bascule entre les deux en cours de partie."));
 
         return panel;
     }
 
+    private static Label Note(string text) => Paper.Text(text, 15, Paper.Ink with { A = 0.7f }, wrap: true);
+
     /// <summary>One slider per audio bus, saved as it moves.</summary>
-    private Control BuildSoundSection()
+    private static Control BuildSoundSection()
     {
         var (panel, col) = BuildCard("Son", Palette.Support);
 
         foreach (var (bus, label, _) in Settings.Buses)
         {
             var row = new HBoxContainer();
-            row.AddThemeConstantOverride("separation", 10);
+            row.AddThemeConstantOverride("separation", 12);
 
-            var name = new Label { Text = label, CustomMinimumSize = new Vector2(80, 0) };
-            name.AddThemeColorOverride("font_color", Paper.Ink);
-            name.AddThemeFontSizeOverride("font_size", 13);
+            var name = Paper.Text(label, 18);
+            name.CustomMinimumSize = new Vector2(110, 0);
             row.AddChild(name);
 
             var slider = new HSlider
@@ -171,7 +132,7 @@ public partial class SettingsScreen : Control
                 MaxValue = 1,
                 Step = 0.05,
                 Value = Settings.Volume(bus),
-                CustomMinimumSize = new Vector2(180, 0),
+                SizeFlagsHorizontal = SizeFlags.ExpandFill,
                 SizeFlagsVertical = SizeFlags.ShrinkCenter,
             };
             slider.ValueChanged += value =>
@@ -193,6 +154,28 @@ public partial class SettingsScreen : Control
         return panel;
     }
 
+    /// <summary>What each level gives, said plainly: the machine decides, not taste.</summary>
+    private void RebuildQualityRow()
+    {
+        foreach (var child in _qualityRow.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        _qualityRow.AddChild(Paper.Segmented(["Légère", "Moyenne", "Haute"], (int)Settings.Quality, i =>
+        {
+            Settings.Quality = (Settings.QualityLevel)i;
+            RebuildQualityRow();
+        }));
+
+        _qualityNote.Text = Settings.Quality switch
+        {
+            Settings.QualityLevel.Low => "Ni ombres des torches ni brume : pour un portable ou une puce graphique intégrée.",
+            Settings.QualityLevel.Medium => "Ombres, brume et occlusion ambiante.",
+            _ => "En plus : la lumière rebondit sur la roche (illumination globale) et se reflète. Demande une vraie carte graphique.",
+        };
+    }
+
     private void RebuildViewRow()
     {
         foreach (var child in _viewRow.GetChildren())
@@ -200,9 +183,7 @@ public partial class SettingsScreen : Control
             child.QueueFree();
         }
 
-        var selected = Settings.DefaultViewIsFps ? 1 : 0;
-
-        _viewRow.AddChild(Paper.Segmented(["Vue du dessus", "Vue FPS"], selected, i =>
+        _viewRow.AddChild(Paper.Segmented(["Vue du dessus", "Première personne"], Settings.DefaultViewIsFps ? 1 : 0, i =>
         {
             Settings.DefaultViewIsFps = i == 1;
             RebuildViewRow();
@@ -212,55 +193,44 @@ public partial class SettingsScreen : Control
     private static Control BuildCommandsSection()
     {
         var (panel, col) = BuildCard("Commandes", Palette.Meta);
+        panel.SizeFlagsVertical = SizeFlags.ShrinkBegin;
 
         var grid = new GridContainer { Columns = 2 };
-        grid.AddThemeConstantOverride("h_separation", 22);
-        grid.AddThemeConstantOverride("v_separation", 6);
+        grid.AddThemeConstantOverride("h_separation", 34);
+        grid.AddThemeConstantOverride("v_separation", 9);
+        col.AddChild(grid);
 
         foreach (var card in ActionCards.All)
         {
-            grid.AddChild(BuildKeyRow(card.Key, card.Name));
+            grid.AddChild(BuildKeyRow(card.Key, card.Name, card.Icon));
         }
+
+        grid.AddChild(BuildKeyRow("1 · 2", "Capacités de l'Explorateur", "ability"));
+        col.AddChild(Paper.Divider(vertical: false));
 
         foreach (var (key, label) in ExtraKeys)
         {
-            grid.AddChild(BuildKeyRow(key, label));
+            col.AddChild(BuildKeyRow(key, label));
         }
 
-        col.AddChild(grid);
         return panel;
     }
 
-    private static Control BuildKeyRow(string key, string label)
+    private static Control BuildKeyRow(string key, string label, string? icon = null)
     {
         var row = new HBoxContainer();
-        row.AddThemeConstantOverride("separation", 8);
+        row.AddThemeConstantOverride("separation", 10);
 
-        // Room inside the border, so a long key — Espace, Échap — widens the badge
-        // instead of running into its edge.
-        var badge = new PanelContainer { CustomMinimumSize = new Vector2(0, 22), SizeFlagsVertical = SizeFlags.ShrinkCenter };
-        var badgeStyle = Paper.CardStyle(bg: Paper.CardSpine, borderWidth: 2f, radius: 6f);
-        badgeStyle.ContentMarginLeft = 7;
-        badgeStyle.ContentMarginRight = 7;
-        badgeStyle.ContentMarginTop = 1;
-        badgeStyle.ContentMarginBottom = 1;
-        badge.AddThemeStyleboxOverride("panel", badgeStyle);
-        var badgeLabel = new Label
+        if (icon is not null)
         {
-            Text = key,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            CustomMinimumSize = new Vector2(18, 0),
-        };
-        badgeLabel.AddThemeColorOverride("font_color", Paper.Ink);
-        badgeLabel.AddThemeFontSizeOverride("font_size", 12);
-        badge.AddChild(badgeLabel);
+            row.AddChild(Paper.Icon(icon, 32f));
+        }
 
-        var text = new Label { Text = label };
-        text.AddThemeColorOverride("font_color", Paper.Ink);
-        text.AddThemeFontSizeOverride("font_size", 13);
-
-        row.AddChild(badge);
-        row.AddChild(text);
+        // The keys line up in a column of their own, as wide as the longest of them.
+        var seat = new CenterContainer { CustomMinimumSize = new Vector2(icon is null ? 130 : 66, 0) };
+        seat.AddChild(Paper.KeyCap(key, 16));
+        row.AddChild(seat);
+        row.AddChild(Paper.Text(label, 18));
         return row;
     }
 }

@@ -98,6 +98,8 @@ public partial class AppRoot : Node3D
     private HighlightView _highlights = null!;
     private Hud _hud = null!;
     private Camera3D _camera = null!;
+    private Atmosphere _atmosphere = null!;
+    private DirectionalLight3D _sun = null!;
     private Cell? _hovered;
 
     /// <summary>Which answer to the pending arbitration is currently laid out on the
@@ -135,7 +137,7 @@ public partial class AppRoot : Node3D
     private const float ZoomStep = 0.2f;
 
     /// <summary>How far above the table the fully zoomed camera stands.</summary>
-    private const float CloseDistance = 7.5f;
+    private const float CloseDistance = 5.5f;
 
     /// <summary>One press of an arrow key moves the zoomed view this far.</summary>
     private const float PanStep = 2f;
@@ -176,6 +178,9 @@ public partial class AppRoot : Node3D
             GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn");
         };
 
+        _sun = GetNode<DirectionalLight3D>("Sun");
+        _atmosphere = Atmosphere.In(this);
+        AddChild(Temple.Lake());
         _board = new BoardView { Name = "BoardView" };
         _tokens = new TokenView { Name = "TokenView" };
         _highlights = new HighlightView { Name = "HighlightView" };
@@ -1234,7 +1239,7 @@ public partial class AppRoot : Node3D
         }
 
         _hovered = cell;
-        _highlights.Render(Hints(), _hovered);
+        _highlights.Render(Hints(), _hovered, _viewMode == ViewMode.Fps);
     }
 
     /// <summary>
@@ -1419,7 +1424,7 @@ public partial class AppRoot : Node3D
         // Before the highlights: in the FPS view the camera decides what the
         // crosshair rests on, and that is the cell they have to light up.
         PositionCamera();
-        _highlights.Render(Hints(), _hovered);
+        _highlights.Render(Hints(), _hovered, _viewMode == ViewMode.Fps);
         _hud.Show(_game, Session.Owns(Due) && _begun, Notice(), _armed, CanArm);
 
         // Nothing is badged for a table watching someone else turn a tile: the board
@@ -1460,7 +1465,10 @@ public partial class AppRoot : Node3D
 
     private void PositionCamera()
     {
-        BoardView.ShowVaults(_viewMode == ViewMode.Fps);
+        _board.ShowVaults(_viewMode == ViewMode.Fps);
+        _atmosphere.Enter(_viewMode == ViewMode.Fps);
+        // Up there it stands in for the table's lamp; no sun reaches the galleries.
+        _sun.Visible = _viewMode == ViewMode.Overview;
 
         if (_viewMode == ViewMode.Fps)
         {
@@ -1743,6 +1751,10 @@ public partial class AppRoot : Node3D
         _ => kind.ToString(),
     };
 
+    /// <summary>Half the height of the walls seen from above: a click on a wall's top and
+    /// one on the floor beside it both land on the tile they were meant for.</summary>
+    private const float ClickPlane = Temple.WallTop / 2f;
+
     /// <summary>Turns a click into the tile it landed on, using the table's own plane.</summary>
     private Cell? CellUnder(Vector2 screen)
     {
@@ -1754,12 +1766,20 @@ public partial class AppRoot : Node3D
             return null;
         }
 
-        var hit = origin + (direction * (-origin.Y / direction.Y));
+        var plane = _viewMode == ViewMode.Overview ? ClickPlane : 0f;
+        var hit = origin + (direction * ((plane - origin.Y) / direction.Y));
 
         return new Cell(
             Mathf.RoundToInt(hit.X / BoardView.TileSize),
             Mathf.RoundToInt(hit.Z / BoardView.TileSize));
     }
+
+    /// <summary>How far back the view from above stands, for each metre up: enough to see
+    /// the figures' faces and the walls' height.</summary>
+    private const float OverviewLean = 0.72f;
+
+    /// <summary>What that lean makes of a metre up, along the way the camera looks.</summary>
+    private static readonly float OverviewSlant = Mathf.Sqrt(1f + OverviewLean * OverviewLean);
 
     /// <summary>Keeps the whole temple in frame as it grows.</summary>
     private void FrameBoard()
@@ -1776,9 +1796,15 @@ public partial class AppRoot : Node3D
             max = new Vector3(Mathf.Max(max.X, position.X), 0f, Mathf.Max(max.Z, position.Z));
         }
 
+        // Pulled back just far enough for the temple and one ring of cells round it, within
+        // what the HUD leaves free of the screen: a band along the top, the cards below.
         var centre = (min + max) / 2f;
-        var extent = Mathf.Max(max.X - min.X, max.Z - min.Z) + BoardView.TileSize;
-        var distance = Mathf.Max(extent * 1.25f, 12f);
+        var ring = BoardView.TileSize * 3f;
+        var aspect = GetViewport().GetVisibleRect().Size.Aspect();
+        var half = Mathf.Tan(Mathf.DegToRad(_overviewFov / 2f));
+        var wide = (max.X - min.X + ring) / (2f * half * aspect * 0.98f);
+        var deep = (max.Z - min.Z + ring) / (2f * half * 0.8f);
+        var distance = Mathf.Max(Mathf.Max(wide, deep) / OverviewSlant, 9f);
 
         // Zoomed in, the view slides from the temple's middle to the Explorer due to act
         // — moved by the pan — and comes down towards them.
@@ -1786,7 +1812,9 @@ public partial class AppRoot : Node3D
         var look = centre.Lerp(focus, _zoom);
         var height = Mathf.Lerp(distance, Mathf.Min(CloseDistance, distance), _zoom);
 
-        _camera.LookAtFromPosition(look + new Vector3(0f, height, height * 0.6f), look, Vector3.Up);
+        // The cards take the bottom of the screen: what matters sits a little above its middle.
+        look += new Vector3(0f, 0f, height * 0.09f);
+        _camera.LookAtFromPosition(look + new Vector3(0f, height, height * OverviewLean), look, Vector3.Up);
         _framedPan = _pan;
     }
 }

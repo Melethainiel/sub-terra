@@ -11,14 +11,13 @@ config_version=5
 [application]
 
 config/name="Sub Terra II"
+config/version="0.9.2"
 run/main_scene="res://scenes/app/Home.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
-config/icon="res://icon.svg"
-config/version="0.9.2"
 boot_splash/bg_color=Color(0.071, 0.043, 0.035, 1)
+boot_splash/stretch_mode=0
 boot_splash/image="res://splash.png"
-boot_splash/fullsize=false
-boot_splash/use_filter=true
+config/icon="res://icon.svg"
 
 [autoload]
 
@@ -40,6 +39,17 @@ project/assembly_name="SubTerra"
 
 enabled=PackedStringArray("res://addons/godot_mcp_editor/plugin.cfg", "res://addons/godot_mcp_runtime/plugin.cfg")
 
+[gui]
+
+theme/custom_font="res://resources/ui/fonts/AlegreyaSans-Medium-lining.tres"
+
 [rendering]
 
 textures/canvas_textures/default_texture_filter=0
+
+[shader_globals]
+
+fill_light={
+"type": "color",
+"value": Color(0.17, 0.15, 0.22, 1)
+}

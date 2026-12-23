@@ -1,22 +1,27 @@
 shader_type canvas_item;
 
-// The same trick floor_stone.gdshader uses on the temple's slabs, borrowed for the
-// HUD's own parchment: a per-pixel hash darkens each fragment a little so a card's
-// flat fill never reads as one dead-flat colour. Shared by every parchment Control —
-// PanelContainer, Button, whatever draws the fill — since the shader only ever sees
-// its own node's already-rasterized shape, it never bleeds past a rounded corner or
-// a torn-edge clip onto the cave behind it.
+// The parchment every card of the game is cut from. It only ever darkens what the node
+// itself has drawn, so it never bleeds past a card's edge: broad stains, a few long fibres,
+// and a fine tooth. In screen space, so neighbouring cards look cut from one sheet.
 
-uniform float grain_strength : hint_range(0.0, 1.0) = 0.09;
+uniform float grain_strength : hint_range(0.0, 1.0) = 0.05;
+uniform float stain_strength : hint_range(0.0, 1.0) = 0.12;
 
 float hash1(vec2 p) {
 	return fract(sin(dot(p, vec2(41.7, 289.1))) * 43758.5453);
 }
 
+float value(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash1(i), hash1(i + vec2(1, 0)), f.x), mix(hash1(i + vec2(0, 1)), hash1(i + vec2(1, 1)), f.x), f.y);
+}
+
 void fragment() {
-	// COLOR already carries the node's own texture/stylebox fill — darken it in
-	// place rather than resample, so text and icons drawn by the same node (there
-	// are none here; every grainy Control is background-only) would be spared too.
-	float grain = hash1(floor(FRAGCOORD.xy));
-	COLOR.rgb *= 1.0 - grain_strength * grain;
+	vec2 at = FRAGCOORD.xy;
+	float stain = value(at / 74.0) * 0.6 + value(at / 23.0) * 0.4;
+	float fibre = smoothstep(0.8, 0.95, value(vec2(at.x / 34.0 + at.y / 9.0, at.y / 1.7)));
+	vec3 tint = mix(vec3(1.0), vec3(0.8, 0.66, 0.5), stain_strength * smoothstep(0.35, 0.85, stain) * 2.0);
+	COLOR.rgb *= tint * (1.0 - grain_strength * hash1(floor(at))) * (1.0 - 0.06 * fibre);
 }

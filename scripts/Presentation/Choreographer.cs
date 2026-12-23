@@ -313,32 +313,18 @@ public partial class Choreographer : Node3D
         tween.TweenProperty(meeple, "position", restingAt, FallTime).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
     }
 
-    /// <summary>A Guardian that is no more: a stand-in sinks into the floor and fades.</summary>
+    /// <summary>A Guardian that is no more: a stand-in crumbles down into the floor.</summary>
     private void Ghost(Cell cell, float at)
     {
-        var colour = Palette.Guardian;
-        var material = new StandardMaterial3D
-        {
-            AlbedoColor = colour,
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            EmissionEnabled = true,
-            Emission = colour,
-            EmissionEnergyMultiplier = 0.5f,
-        };
-
-        var ghost = new MeshInstance3D
-        {
-            Mesh = new CapsuleMesh { Radius = 0.28f, Height = 2.1f, RadialSegments = 12 },
-            MaterialOverride = material,
-            Position = BoardView.ToWorld(cell) + new Vector3(0f, 1.05f, 0f),
-        };
+        var ghost = Miniature.Stand(TokenView.GuardianFigure, Miniature.GuardianBase, ring: Palette.Guardian);
+        ghost.Position = BoardView.ToWorld(cell);
         AddChild(ghost);
 
         var tween = ghost.CreateTween();
         tween.TweenInterval(at);
         tween.SetParallel();
-        tween.TweenProperty(ghost, "position:y", -0.6f, FallTime * 2f).SetEase(Tween.EaseType.In);
-        tween.TweenProperty(material, "albedo_color:a", 0f, FallTime * 2f);
+        tween.TweenProperty(ghost, "position:y", -2.4f, FallTime * 2f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        tween.TweenProperty(ghost, "rotation_degrees", new Vector3(14f, 40f, 9f), FallTime * 2f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
         tween.Chain().TweenCallback(Callable.From(ghost.QueueFree));
     }
 

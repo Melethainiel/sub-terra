@@ -85,12 +85,12 @@ public partial class TokenView : Node3D
     }
 
     private const string Figures = "res://resources/models/figures/";
-    private const string ExplorerFigure = Figures + "explorer_sketch.glb";
-    private const string GuardianFigure = Figures + "guardian.glb";
+    private const string ExplorerFigure = Figures + "archeologue.glb";
+    internal const string GuardianFigure = Figures + "guardian.glb";
 
     /// <summary>
     /// An Explorer's own model, named after their sheet (<c>guide.glb</c>…), or the
-    /// sketch while theirs is not made yet: the cast arrives one figure at a time.
+    /// Archéologue's for one who has no sheet — a table run straight from the editor.
     /// </summary>
     private static string FigureFor(Explorer explorer) =>
         explorer.Sheet is { } sheet && ResourceLoader.Exists($"{Figures}{sheet.Id}.glb")

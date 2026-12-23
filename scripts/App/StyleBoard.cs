@@ -1,94 +1,232 @@
 using Godot;
+using SubTerra.Core.Board;
+using SubTerra.Core.Explorers;
 using SubTerra.Core.Game;
+using SubTerra.Core.Tiles;
 using SubTerra.Presentation;
 
 namespace SubTerra.App;
 
 /// <summary>
-/// Dev tool for the art direction: stands the two sketch figures on a tile of the
-/// temple and dresses them in one candidate style, then shoots and quits. The same
-/// models go through every style, so a board of shots compares looks, not models.
+/// Dev tool for the art direction: sets pieces out in a small studio, dressed and lit by
+/// the game's own code, shoots them and quits.
 /// <code>
-/// SUBTERRA_STYLE=toon|figurine SUBTERRA_VIEW=hero|table SUBTERRA_SHOT=/tmp/x.png \
-///     godot --path . res://scenes/_style_board.tscn
+/// SUBTERRA_VIEW=cast|dice|pieces|portraits|tiles|quality SUBTERRA_SHOT=/tmp/x godot --path . res://scenes/_style_board.tscn
 /// </code>
+/// <c>cast</c> takes several shots, a few figures in each; <c>SUBTERRA_ONLY=guide</c> keeps to some.
+/// <c>tiles</c> lays every tile out, from above, then stands inside each.
+/// <c>quality</c> shows a table at each quality, from above and inside, and times it.
+/// <c>home</c>, <c>lobby</c> and <c>settings</c> show the paper screens;
+/// <c>portraits</c> writes the busts the HUD and the lobby show, into resources/ui/portraits.
 /// </summary>
 public partial class StyleBoard : Node3D
 {
-    private bool _toon;
+    private const string Figures = "res://resources/models/figures/";
 
-    /// <summary>The painted miniature, with a finer ink line and brighter paint so it
-    /// still stands out of the rock seen from above.</summary>
-    private bool _hybrid;
+    private static string Shot => OS.GetEnvironment("SUBTERRA_SHOT");
+
+    private Camera3D _camera = null!;
 
     public override async void _Ready()
     {
-        var style = OS.GetEnvironment("SUBTERRA_STYLE");
-        _hybrid = style == "hybrid";
-        _toon = style is not ("figurine" or "hybrid");
-        var table = OS.GetEnvironment("SUBTERRA_VIEW") == "table";
-
-        if (OS.GetEnvironment("SUBTERRA_VIEW") == "dice")
+        // Whatever goes wrong, not a window left open behind a script.
+        try
         {
-            await DiceFaces();
-            return;
+            await Shoot();
+        }
+        catch (Exception wrong)
+        {
+            GD.PushError(wrong.ToString());
         }
 
-        if (OS.GetEnvironment("SUBTERRA_VIEW") == "pieces")
-        {
-            await Pieces();
-            return;
-        }
-
-        if (OS.GetEnvironment("SUBTERRA_VIEW") == "lineup")
-        {
-            await Lineup();
-            return;
-        }
-
-        AddChild(new WorldEnvironment { Environment = Environment(table) });
-        Light();
-
-        var tile = GD.Load<PackedScene>("res://scenes/board/TileNormal_Junction.tscn").Instantiate<Node3D>();
-        tile.RotationDegrees = new Vector3(0f, 90f, 0f);
-        AddChild(tile);
-
-        if (table)
-        {
-            // Sliced at vault height, as the game does from above.
-            BoardView.ShowVaults(false);
-        }
-        else
-        {
-            // Up close the rock is a solid block around the camera: keep the paved
-            // floor, drop the rest, and shoot the figures as on a display plinth.
-            tile.GetNode("Cave").QueueFree();
-        }
-
-        Stand("res://resources/models/figures/explorer_sketch.glb", new Vector3(-0.5f, 0f, 0.25f), 20f, baseRadius: 0.34f);
-        Stand("res://resources/models/figures/guardian_sketch.glb", new Vector3(0.55f, 0f, -0.2f), -25f, baseRadius: 0.44f);
-
-        var camera = new Camera3D { Fov = table ? 32f : 40f, Current = true };
-        AddChild(camera);
-
-        if (table)
-        {
-            // Roughly the game's own view from above: the whole temple in frame, so a
-            // figure is a handful of pixels tall and must still read.
-            camera.LookAtFromPosition(new Vector3(0f, 13f, 10f), Vector3.Zero, Vector3.Up);
-        }
-        else
-        {
-            camera.LookAtFromPosition(new Vector3(0.1f, 1.6f, 4.3f), new Vector3(0f, 1.2f, 0f), Vector3.Up);
-        }
-
-        for (var i = 0; i < 8; i++)
-        {
-            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        }
-
-        GetViewport().GetTexture().GetImage().SavePng(OS.GetEnvironment("SUBTERRA_SHOT"));
         GetTree().Quit();
+    }
+
+    private async Task Shoot()
+    {
+        Settings.ApplyQuality();
+
+        if (OS.GetEnvironment("SUBTERRA_VIEW") is "home" or "lobby" or "settings")
+        {
+            await Screen(OS.GetEnvironment("SUBTERRA_VIEW"));
+            return;
+        }
+
+        if (OS.GetEnvironment("SUBTERRA_VIEW") == "quality")
+        {
+            await Qualities();
+            return;
+        }
+
+        _camera = new Camera3D { Fov = 26f, Current = true };
+        AddChild(_camera);
+
+        switch (OS.GetEnvironment("SUBTERRA_VIEW"))
+        {
+            case "dice":
+                Studio();
+                await DiceFaces();
+                break;
+            case "pieces":
+                Studio();
+                await Pieces();
+                break;
+            case "tiles":
+                await Tiles();
+                break;
+            case "portraits":
+                await Portraits();
+                break;
+            default:
+                Studio();
+                await Cast();
+                break;
+        }
+    }
+
+    private void Studio()
+    {
+        Atmosphere.In(this);
+        Light(this);
+
+        AddChild(new MeshInstance3D
+        {
+            Mesh = new PlaneMesh { Size = new Vector2(40f, 40f) },
+            MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.34f, 0.27f, 0.3f), Roughness = 1f },
+        });
+    }
+
+    /// <summary>A warm key from the front, a cold one from behind to cut the silhouettes out.</summary>
+    private static void Light(Node parent)
+    {
+        parent.AddChild(new DirectionalLight3D
+        {
+            RotationDegrees = new Vector3(-42f, 38f, 0f),
+            LightColor = new Color(1f, 0.88f, 0.74f),
+            LightEnergy = 1.7f,
+            ShadowEnabled = true,
+        });
+        parent.AddChild(new DirectionalLight3D
+        {
+            RotationDegrees = new Vector3(-25f, 205f, 0f),
+            LightColor = new Color(0.5f, 0.6f, 1f),
+            LightEnergy = 0.9f,
+        });
+    }
+
+    private async Task Qualities()
+    {
+        SaveGame.Enabled = false;
+        Session.IsOnline = false;
+        Session.Seed = 7;
+        Session.Party = [.. new[] { "guerisseuse", "pretre", "guide", "combattante" }.Select(sheet => new Session.Seat(sheet, Session.HostPeer))];
+        AddChild(GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate());
+        var viewport = GetViewport().GetViewportRid();
+        RenderingServer.ViewportSetMeasureRenderTime(viewport, true);
+        await Settle(30);
+
+        foreach (var view in new[] { "dessus", "dedans" })
+        {
+            foreach (var quality in Enum.GetValues<Settings.QualityLevel>())
+            {
+                Settings.TryQuality(quality);
+                await Settle(90);
+                var gpu = 0.0;
+                var cpu = 0.0;
+
+                for (var frame = 0; frame < 60; frame++)
+                {
+                    await Settle(1);
+                    gpu += RenderingServer.ViewportGetMeasuredRenderTimeGpu(viewport) / 60;
+                    cpu += (RenderingServer.ViewportGetMeasuredRenderTimeCpu(viewport) + RenderingServer.GetFrameSetupTimeCpu()) / 60;
+                }
+
+                GD.Print($"TIME {view} {quality} gpu {gpu:0.00} ms cpu {cpu:0.00} ms");
+                Save($"{Shot}_{view}_{quality}.png");
+            }
+
+            Input.ParseInputEvent(new InputEventKey { Keycode = Key.V, Pressed = true });
+            await Settle(5);
+            Input.ParseInputEvent(new InputEventMouseMotion { Relative = new Vector2(600f, 0f) });
+        }
+    }
+
+    /// <summary>Every tile of the box laid out from above, then each from the inside — the
+    /// Ruins also once they have come down, the Sanctuary with its three Keys, and a dead end
+    /// with a wall knocked through.</summary>
+    private async Task Tiles()
+    {
+        var atmosphere = Atmosphere.In(this);
+        AddChild(Temple.Lake());
+        // The table's own sun, scenes/app/Main.tscn.
+        var sun = GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate().GetNode<DirectionalLight3D>("Sun");
+        sun.GetParent().RemoveChild(sun);
+        AddChild(sun);
+        var board = new BoardView();
+        AddChild(board);
+
+        var tiles = TileCatalog.CreateBag().Concat(TileCatalog.CreateJournalTiles())
+            .Append(new TileDefinition("Hall", TileKind.Sanctuary, TileShape.Corridor))
+            .Append(new TileDefinition("Fond", TileKind.Sanctuary, TileShape.DeadEnd))
+            .DistinctBy(tile => (tile.Kind, tile.Shape))
+            .Select(tile => (Tile: tile, Buried: false, Breached: false))
+            .ToList();
+        tiles.Add((tiles.First(entry => entry.Tile.Kind == TileKind.Ruins).Tile, true, false));
+        tiles.Add((tiles.First(entry => entry.Tile.Kind == TileKind.Key).Tile, false, true));
+
+        var cells = tiles.Select((_, index) => new Cell((index % 5 - 2) * 2, (index / 5 - 1) * 2)).ToList();
+
+        foreach (var ((tile, buried, breached), cell) in tiles.Zip(cells))
+        {
+            CellEdge[] demolished = breached ? [new CellEdge(cell, cell.Neighbour(Direction.South)), new CellEdge(cell, cell.Neighbour(Direction.East))] : [];
+            board.Lay(cell, new PlacedTile(tile), buried, tile.Kind == TileKind.Sanctuary ? GameState.KeysToUnlock : 0, demolished);
+        }
+
+        _camera.Fov = 38f;
+        _camera.LookAtFromPosition(new Vector3(0f, 26f, 19f), new Vector3(0f, 0f, 0.8f), Vector3.Up);
+        await Settle(50);
+        Save($"{Shot}.png");
+
+        sun.Visible = false;
+        board.ShowVaults(true);
+        atmosphere.Enter(true);
+        _camera.Fov = 80f;
+
+        for (var i = 0; i < tiles.Count; i++)
+        {
+            var at = BoardView.ToWorld(cells[i]);
+            _camera.LookAtFromPosition(at + new Vector3(0.35f, 1.35f, -1.35f), at + new Vector3(0f, 0.45f, 0.4f), Vector3.Up);
+            await Settle(12);
+            Save($"{Shot}_{i:00}_{tiles[i].Tile.Kind}.png");
+        }
+    }
+
+    /// <summary>The figures, four to a shot, each in a seat's colour.</summary>
+    private async Task Cast()
+    {
+        var only = OS.GetEnvironment("SUBTERRA_ONLY").Split(',', StringSplitOptions.RemoveEmptyEntries);
+        var names = ExplorerRoster.All.Select(sheet => sheet.Id).Append("guardian")
+            .Where(name => only.Length == 0 || only.Contains(name)).ToList();
+
+        foreach (var (group, page) in names.Chunk(4).Select((group, page) => (group, page)))
+        {
+            var stage = new Node3D();
+            AddChild(stage);
+
+            for (var i = 0; i < group.Length; i++)
+            {
+                var guardian = group[i] == "guardian";
+                var seat = guardian ? Palette.Guardian : Palette.SeatColor(page * 4 + i);
+                var figure = Miniature.Stand($"{Figures}{group[i]}.glb", guardian ? Miniature.GuardianBase : Miniature.ExplorerBase, guardian ? null : seat, seat);
+                figure.Position = new Vector3((i - (group.Length - 1) / 2f) * 1.02f, 0f, guardian ? -0.4f : 0f);
+                stage.AddChild(figure);
+            }
+
+            _camera.LookAtFromPosition(new Vector3(0f, 1.9f, 4.6f), new Vector3(0f, 0.92f, 0f), Vector3.Up);
+            await Settle(12);
+            Save($"{Shot}_{page}.png");
+            stage.QueueFree();
+        }
     }
 
     /// <summary>
@@ -96,11 +234,8 @@ public partial class StyleBoard : Node3D
     /// the engine rolled, the top of the die must say the same — the contract between
     /// the models and <see cref="Dice"/>.
     /// </summary>
-    private async System.Threading.Tasks.Task DiceFaces()
+    private async Task DiceFaces()
     {
-        AddChild(new WorldEnvironment { Environment = Environment(table: false) });
-        Light();
-
         List<(string Model, Vector3 Up, string Label)> faces =
         [
             .. Enumerable.Range(1, 6).Select(face => (Dice.D6, Dice.FaceOf(face), face.ToString())),
@@ -123,242 +258,128 @@ public partial class StyleBoard : Node3D
             });
         }
 
-        var camera = new Camera3D { Fov = 40f, Current = true };
-        AddChild(camera);
-        camera.LookAtFromPosition(new Vector3(0f, 8.2f, 3.2f), new Vector3(0f, 0f, 0.3f), Vector3.Up);
+        _camera.Fov = 40f;
+        _camera.LookAtFromPosition(new Vector3(0f, 8.2f, 3.2f), new Vector3(0f, 0f, 0.3f), Vector3.Up);
 
         // Past the throw, before the dice are picked back up.
         await ToSignal(GetTree().CreateTimer(Dice.ThrowTime + 0.3f), SceneTreeTimer.SignalName.Timeout);
-        await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-
-        GetViewport().GetTexture().GetImage().SavePng(OS.GetEnvironment("SUBTERRA_SHOT"));
-        GetTree().Quit();
+        await Settle(2);
+        Save($"{Shot}.png");
     }
 
     /// <summary>The pieces that are not figures: the Key, the Artefact, a Key laid on its
     /// pillar, and the three markers.</summary>
-    private async System.Threading.Tasks.Task Pieces()
+    private async Task Pieces()
     {
-        AddChild(new WorldEnvironment { Environment = Environment(table: false) });
-        Light();
-
-        var key = Miniature.Piece(Miniature.Key);
-        key.Scale = Vector3.One * 1.6f;
-        key.Position = new Vector3(-0.8f, 0.3f, 0f);
-        AddChild(key);
-
-        var artefact = Miniature.Piece(Miniature.Artefact);
-        artefact.Scale = Vector3.One * 1.3f;
-        artefact.Position = new Vector3(0f, 0.3f, 0f);
-        AddChild(artefact);
-
-        var pillar = GD.Load<PackedScene>("res://resources/models/props/key_pillar.glb").Instantiate<Node3D>();
-        pillar.Position = new Vector3(0.8f, 0f, 0f);
+        var pillar = Miniature.Piece("res://resources/models/props/key_pillar.glb");
+        pillar.Position = new Vector3(1.0f, 0f, 0f);
         AddChild(pillar);
-        var laid = Miniature.Piece(Miniature.Key);
-        laid.Scale = Vector3.One * 1.4f;
-        laid.Position = new Vector3(0f, 0.97f, 0f);
-        pillar.AddChild(laid);
 
-        // The rulebook's markers, as counters lying on the table.
+        foreach (var (model, scale, at) in new[]
+        {
+            (Miniature.Key, 1.6f, new Vector3(-1f, 0.15f, 0f)),
+            (Miniature.Artefact, 1.3f, new Vector3(0f, 0.05f, 0f)),
+            (Miniature.Key, 1.4f, new Vector3(1.0f, 0.97f, 0f)),
+        })
+        {
+            var piece = Miniature.Piece(model);
+            piece.Scale = Vector3.One * scale;
+            piece.Position = at;
+            AddChild(piece);
+        }
+
+        // The rulebook's markers, as counters propped up on the table.
         foreach (var (marker, x) in new[] { (Miniature.ConsolidationMarker, -0.8f), (Miniature.DemolitionMarker, 0f), (Miniature.ShieldMarker, 0.8f) })
         {
             var counter = Miniature.Piece(marker);
             counter.Scale = Vector3.One * 1.3f;
-            counter.Position = new Vector3(x, 0f, 1.1f);
-            counter.RotationDegrees = new Vector3(35f, 0f, 0f);
+            counter.Position = new Vector3(x, 0.2f, 1.0f);
+            counter.RotationDegrees = new Vector3(45f, 0f, 0f);
             AddChild(counter);
         }
 
-        var camera = new Camera3D { Fov = 34f, Current = true };
-        AddChild(camera);
-        camera.LookAtFromPosition(new Vector3(0f, 1.9f, 4.6f), new Vector3(0f, 0.55f, 0.4f), Vector3.Up);
-
-        for (var i = 0; i < 8; i++)
-        {
-            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        }
-
-        GetViewport().GetTexture().GetImage().SavePng(OS.GetEnvironment("SUBTERRA_SHOT"));
-        GetTree().Quit();
+        _camera.LookAtFromPosition(new Vector3(0f, 2.1f, 5.2f), new Vector3(0f, 0.65f, 0.4f), Vector3.Up);
+        await Settle(12);
+        Save($"{Shot}.png");
     }
 
     /// <summary>
-    /// The whole cast in a row, each in a seat's colour, as the game dresses them —
-    /// for judging them against one another rather than one at a time.
+    /// A bust of every figure on nothing at all, for the cards that name them. Taken in the
+    /// paint of no seat in particular: the card behind them carries the colour.
     /// </summary>
-    private async System.Threading.Tasks.Task Lineup()
+    private async Task Portraits()
     {
-        _hybrid = true;
-        AddChild(new WorldEnvironment { Environment = Environment(table: false) });
-        Light();
-
-        var cast = SubTerra.Core.Explorers.ExplorerRoster.All;
-        const float Spacing = 0.72f;
-
-        for (var index = 0; index < cast.Count; index++)
+        const int Size = 384;
+        var view = new SubViewport
         {
-            var x = (index - (cast.Count - 1) / 2f) * Spacing;
-            var stand = Miniature.Stand($"res://resources/models/figures/{cast[index].Id}.glb", Miniature.ExplorerBase, Palette.SeatColor(index), Palette.SeatColor(index));
-            stand.Position = new Vector3(x, 0f, 0f);
-            AddChild(stand);
+            Size = new Vector2I(Size, Size),
+            TransparentBg = true,
+            OwnWorld3D = true,
+            Msaa3D = Viewport.Msaa.Msaa8X,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Always,
+        };
+        AddChild(view);
+        Miniature.Studio(view);
+        var camera = new Camera3D { Fov = 24f, Current = true };
+        view.AddChild(camera);
 
-            AddChild(new Label3D
+        DirAccess.MakeDirRecursiveAbsolute("res://resources/ui/portraits");
+
+        foreach (var name in ExplorerRoster.All.Select(sheet => sheet.Id).Append("guardian"))
+        {
+            var figure = GD.Load<PackedScene>($"{Figures}{name}.glb").Instantiate<Node3D>();
+            Miniature.Dress(figure);
+            view.AddChild(figure);
+
+            var (eye, reach) = name switch
             {
-                Text = cast[index].Name.Replace("La ", "").Replace("Le ", "").Replace("L'", ""),
-                FontSize = 40,
-                PixelSize = 0.0025f,
-                Modulate = new Color(0.95f, 0.9f, 0.8f),
-                OutlineSize = 8,
-                Position = new Vector3(x, -0.12f, 0.35f),
-            });
-        }
-
-        var guardian = Miniature.Stand("res://resources/models/figures/guardian.glb", Miniature.GuardianBase, ring: Palette.Guardian);
-        guardian.Position = new Vector3(cast.Count / 2f * Spacing + 0.35f, 0f, -0.6f);
-        AddChild(guardian);
-
-        var camera = new Camera3D { Fov = 34f, Current = true };
-        AddChild(camera);
-        camera.LookAtFromPosition(new Vector3(0.3f, 1.5f, 9.2f), new Vector3(0.3f, 0.85f, 0f), Vector3.Up);
-
-        for (var i = 0; i < 8; i++)
-        {
-            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        }
-
-        GetViewport().GetTexture().GetImage().SavePng(OS.GetEnvironment("SUBTERRA_SHOT"));
-        GetTree().Quit();
-    }
-
-    private Godot.Environment Environment(bool table) => new()
-    {
-        BackgroundMode = Godot.Environment.BGMode.Color,
-        // Close up, a mid-tone studio backdrop: black ink on black would hide the
-        // very line the cartoon look is about, and the painted one needs its shadows read.
-        BackgroundColor = table ? new Color(0.04f, 0.025f, 0.02f) : new Color(0.3f, 0.26f, 0.23f),
-        AmbientLightSource = Godot.Environment.AmbientSource.Color,
-        AmbientLightColor = _toon ? new Color(0.55f, 0.45f, 0.5f) : new Color(0.5f, 0.36f, 0.28f),
-        AmbientLightEnergy = _toon ? 0.35f : 0.45f,
-        TonemapMode = Godot.Environment.ToneMapper.Filmic,
-        GlowEnabled = true,
-        GlowIntensity = 0.6f,
-        // The miniature look leans on the photograph: occlusion in every recess, as a
-        // wash would leave it, and a shallow focus falling off behind the figures.
-        SsaoEnabled = !_toon,
-        SsaoRadius = 0.25f,
-        SsaoIntensity = 2.5f,
-    };
-
-    private void Light()
-    {
-        AddChild(new DirectionalLight3D
-        {
-            RotationDegrees = new Vector3(-40f, 35f, 0f),
-            LightColor = new Color(1f, 0.88f, 0.75f),
-            LightEnergy = _toon ? 1.6f : 1.3f,
-            ShadowEnabled = true,
-        });
-
-        // A cold light from behind, to pick the silhouettes out of the dark.
-        AddChild(new OmniLight3D
-        {
-            Position = new Vector3(0.3f, 2.2f, -1.6f),
-            LightColor = new Color(0.55f, 0.65f, 1f),
-            LightEnergy = 2.2f,
-            OmniRange = 5f,
-        });
-
-        AddChild(new OmniLight3D
-        {
-            Position = new Vector3(-0.8f, 2.1f, 0.3f),
-            LightColor = new Color(1f, 0.6f, 0.25f),
-            LightEnergy = 1.6f,
-            OmniRange = 4f,
-        });
-    }
-
-    private void Stand(string path, Vector3 at, float turn, float baseRadius)
-    {
-        var figure = GD.Load<PackedScene>(path).Instantiate<Node3D>();
-        figure.Position = at;
-        figure.RotationDegrees = new Vector3(0f, turn, 0f);
-
-        if (!_toon)
-        {
-            // A painted miniature stands on its round base, rim painted black.
-            var stand = new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = baseRadius, BottomRadius = baseRadius + 0.02f, Height = 0.06f, RadialSegments = 40 },
-                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.06f, 0.05f, 0.05f), Roughness = 0.35f },
-                Position = at + new Vector3(0f, 0.03f, 0f),
+                "guardian" => (1.72f, 3.4f),
+                "gredin" => (1.2f, 1.95f),
+                "combattante" => (1.36f, 2f),
+                "aristocrate" => (1.48f, 2.1f),
+                _ => (1.42f, 1.95f),
             };
-            AddChild(stand);
-
-            stand.AddChild(new MeshInstance3D
-            {
-                Mesh = new CylinderMesh { TopRadius = baseRadius - 0.015f, BottomRadius = baseRadius - 0.015f, Height = 0.01f, RadialSegments = 40 },
-                MaterialOverride = new StandardMaterial3D { AlbedoColor = new Color(0.42f, 0.33f, 0.24f), Roughness = 1f },
-                Position = new Vector3(0f, 0.032f, 0f),
-            });
-
-            figure.Position += new Vector3(0f, 0.065f, 0f);
+            camera.LookAtFromPosition(new Vector3(0.35f, eye + 0.08f, reach), new Vector3(0f, eye, 0.05f), Vector3.Up);
+            await Settle(4);
+            view.GetTexture().GetImage().SavePng($"res://resources/ui/portraits/{name}.png");
+            figure.Free();
         }
-
-        AddChild(figure);
-        Dress(figure);
     }
 
-    private void Dress(Node node)
+    /// <summary>One of the paper screens, as a player finds it — the lobby with three seats
+    /// already taken.</summary>
+    private async Task Screen(string view)
     {
-        // The chosen look is the game's own, from the very same code.
-        if (_hybrid)
-        {
-            Miniature.Dress(node);
-            return;
-        }
+        Session.RequestedMode = Session.LobbyMode.Solo;
+        var scene = view switch { "home" => "Home", "settings" => "SettingsScreen", _ => "Lobby" };
+        var layer = new CanvasLayer();
+        AddChild(layer);
+        var screen = GD.Load<PackedScene>($"res://scenes/app/{scene}.tscn").Instantiate<Control>();
+        layer.AddChild(screen);
 
-        if (node is MeshInstance3D mesh && mesh.Mesh is { } shape)
+        if (screen is Lobby lobby)
         {
-            for (var surface = 0; surface < shape.GetSurfaceCount(); surface++)
+            foreach (var sheet in new[] { "guide", "combattante", "pretre" })
             {
-                var name = shape.SurfaceGetMaterial(surface)?.ResourceName ?? "";
-
-                if (Miniature.Paints.TryGetValue(name, out var paint))
-                {
-                    mesh.SetSurfaceOverrideMaterial(surface, _toon ? Toon(paint) : Mini(paint));
-                }
+                lobby.Take(sheet);
             }
         }
 
-        foreach (var child in node.GetChildren())
-        {
-            Dress(child);
-        }
+        await Settle(60);
+        Save($"{Shot}.png");
     }
 
-    private static Material Toon(Miniature.Paint paint)
+    private void Save(string path)
     {
-        var material = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/styles/toon.gdshader") };
-        material.SetShaderParameter("albedo", paint.Bright);
-        material.SetShaderParameter("emission", paint.Bright * paint.Glow);
-
-        // Fire has no ink line; everything solid does.
-        if (paint.Glow == 0f)
-        {
-            material.NextPass = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/styles/ink_outline.gdshader") };
-        }
-
-        return material;
+        GetViewport().GetTexture().GetImage().SavePng(path);
+        GD.Print($"shot {path}");
     }
 
-    private static Material Mini(Miniature.Paint paint)
+    private async Task Settle(int frames)
     {
-        var material = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/styles/painted_mini.gdshader") };
-        material.SetShaderParameter("albedo", paint.Painted);
-        material.SetShaderParameter("metallic", paint.Metal);
-        material.SetShaderParameter("roughness", paint.Rough);
-        material.SetShaderParameter("emission", paint.Painted * paint.Glow);
-        return material;
+        for (var i = 0; i < frames; i++)
+        {
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        }
     }
 }

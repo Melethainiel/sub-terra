@@ -5,36 +5,35 @@ des figurines de jeu de plateau, peintes comme on peint une figurine Warhammer, 
 posées sur socle. Un contour d'encre fin et des peintures un peu plus vives que
 nature les détachent de la roche sombre.
 
-Planches de référence : `planche-styles.png` (les pistes A et B) et
-`planche-hybride.png` (B contre B+). Pour les régénérer :
+Les planches qui ont servi à choisir, `planche-styles.png` (les pistes A et B) et
+`planche-hybride.png` (B contre B+), sont gardées pour mémoire. L'état actuel se
+regarde avec le studio, une scène de développement habillée par le code du jeu :
 
 ```
-SUBTERRA_STYLE=hybrid SUBTERRA_VIEW=hero SUBTERRA_SHOT=/tmp/b+.png \
-    godot --path . res://scenes/_style_board.tscn
+SUBTERRA_VIEW=cast SUBTERRA_SHOT=/tmp/x godot --path . res://scenes/_style_board.tscn
 ```
 
-La piste A (cartoon façon Borderlands) et la B pure (figurine sans trait) sont
-écartées. Leurs rendus restent dans `StyleBoard` pour comparaison
-(`SUBTERRA_STYLE=toon|figurine`).
+`SUBTERRA_VIEW` : `cast` (figurines), `pieces`, `dice`, `tiles` (toutes les tuiles, du
+dessus puis de l'intérieur), `quality` (les trois qualités, chronométrées), `home`,
+`lobby`, `settings`, et `portraits`, qui réécrit les bustes de `resources/ui/portraits/`.
 
 ## Le rendu
 
 Tout le rendu vit dans le moteur : `scripts/Presentation/Miniature.cs`. Un modèle
 n'apporte **aucun** aspect de lui-même.
 
-- **Peinture** (`resources/shaders/styles/painted_mini.gdshader`)
-  - **Lumière zénithale peinte** : ce qui regarde vers le haut est plus clair.
-  - **Lavis** : ce qui se détourne de l'œil s'assombrit, comme le pigment dans les
-    creux.
-  - **Rehaut** : un filet clair sur la silhouette.
-  - **Vernis mat.**
-- **Trait d'encre** (`ink_outline.gdshader`)
-  - L'enveloppe du modèle, gonflée de `Miniature.InkThickness` (1,6 cm) et vue de
-    l'intérieur.
-  - Pas de trait sur ce qui brille (flamme, braise).
-- **Palette** (`Miniature.Paints`)
-  - Chaque pièce a une couleur « peinte » et une couleur « vive ».
-  - B+ prend le mélange `Miniature.Blend` (45 % vers la vive).
+- **Peinture** (`resources/shaders/styles/painted_mini.gdshader`) : la lumière tombe en
+  aplats francs, avec un rehaut sur les arêtes et un lavis dans les creux, tous deux
+  cuits par Blender dans les couleurs de sommet (R : ouverture, G : arête ou creux,
+  B : ombre peinte).
+- **Trait d'encre**, en deux passes : l'enveloppe gonflée du modèle
+  (`ink_outline.gdshader`) pour la silhouette, et une passe plein écran
+  (`ink_screen.gdshader`) pour les arêtes intérieures et le décor.
+- **Pierre, lave, flammes** (`stone`, `lava`, `flame`) : même peinture, même encre.
+  `scripts/Presentation/Temple.cs` dit de quoi chaque tuile est faite.
+- **Lumière** (`scripts/Presentation/Atmosphere.cs`) : illumination globale SDFGI,
+  occlusion et rebonds en espace écran, reflets, brouillard volumétrique. Les Réglages
+  proposent trois qualités ; le dessin est le même, seule la lumière s'allège.
 
 ## Le socle et la couleur du joueur
 
@@ -77,19 +76,15 @@ Les noms reconnus sont :
 Un nom inconnu déclenche un avertissement. Une nouvelle matière s'ajoute d'abord à
 `Miniature.Paints`.
 
-**La distribution actuelle** (`distribution.png`) : les dix Explorateurs et le
-Gardien, sculptés par `tools/blender/figure.py` — corps paramétrable, une
-silhouette et des accessoires propres à chacun. Ce sont des figurines honnêtes mais
-simples, faites pour être remplacées fichier par fichier par des modèles générés
-depuis des illustrations (Meshy, Tripo…), nettoyés et remis aux conventions
-ci-dessus.
-
-**En attendant** : tant que `<fiche>.glb` n'existe pas, `TokenView` pose
-l'esquisse `explorer_sketch.glb`. Les modèles peuvent donc arriver un par un.
-Esquisses et futurs modèles sortent de `tools/blender/figure.py` :
+**La distribution** : les dix Explorateurs et le Gardien sont sculptés par
+`tools/blender/figure.py`, en volumes fondus (`sculpt.py`) plutôt qu'en pièces
+posées. Un modèle venu d'ailleurs peut remplacer n'importe quel fichier s'il suit les
+conventions ci-dessus. Il faut Blender 5 :
 
 ```
-blender --background --python tools/blender/figure.py -- --out resources/models/figures
+tools/blender/build.sh figure guide gredin   # quelques figurines
+tools/blender/build.sh props                 # tous les objets
+tools/blender/build.sh cave                  # la roche et les sols
 ```
 
 ## Les objets
@@ -101,10 +96,7 @@ blender --background --python tools/blender/figure.py -- --out resources/models/
   compris, par les noms de leurs matériaux (`Gold`, `Ember`). Au sol, ils flottent
   et tournent lentement dans leur propre lumière ; sur un pilier du Sanctuaire, une
   Clé déposée se tient debout.
-- **L'habillage des tuiles** fait partie de la roche, pas des pièces. Il garde ses
-  couleurs de Blender, écrites « au jour » puis ramenées à la valeur de la roche
-  (`DUSK`) : la pierre du temple est presque noire, et un objet trop clair brûle en
-  blanc sous la torche. Ce qui luit garde sa couleur dans l'émission.
+- **L'habillage des tuiles** est peint par les mêmes matériaux nommés.
   - Pont : planches et cordes au-dessus d'un gouffre de lave.
   - Pièges : fléchettes dans des têtes sculptées, pics sur une grille.
   - Case Gardien : cercle de runes.
@@ -115,18 +107,19 @@ blender --background --python tools/blender/figure.py -- --out resources/models/
   de nœuds que le jeu anime par leur nom (`Debris_*`, `Spike_*`) : leur taille est
   dans le maillage, jamais dans l'échelle du nœud, que l'animation remet à 1.
 
-Rien de ce qui est dessiné ne dépasse 1,20 m au-dessus du sol d'une tuile, la
-hauteur à laquelle la vue du dessus tranche les voûtes : au-delà, l'objet
-flotterait dans le vide. L'aperçu d'une tuile, éclairé comme la table :
+Rien de ce qui est dessiné ne devrait dépasser de beaucoup 1,15 m au-dessus du sol
+d'une tuile, la hauteur à laquelle la vue du dessus ouvre les voûtes (`CUT` dans
+`cave.py`, `Temple.WallTop` dans le jeu).
 
-```
-SUBTERRA_VIEW=above SUBTERRA_TILE=res://scenes/board/TileBridge_Corridor.tscn \
-    SUBTERRA_SHOT=/tmp/pont.png godot --path . res://scenes/_preview.tscn
-```
+## L'interface
+
+Tout est papier découpé et cerné à l'encre : `Paper.cs` (cartes, boutons, champs),
+`InkedBox.cs` (le trait irrégulier), `ActionCard.cs` (la main). Titres en Londrina
+Solid, texte en Alegreya Sans (licences OFL à côté des polices). Les icônes sortent
+de `tools/ui/icons.py`, les portraits des modèles eux-mêmes.
 
 ## Limite connue
 
 La vue du dessus cadre tout le temple. Plus il s'étend, plus les figurines
-rapetissent. L'anneau de couleur garde la lecture de qui est où, mais le détail
-des figurines ne se voit vraiment qu'en vue à la première personne. Un zoom dans
-la vue du dessus serait le vrai remède.
+rapetissent. L'anneau de couleur dit toujours qui est où ; pour le détail, il faut
+zoomer à la molette ou passer à la première personne.

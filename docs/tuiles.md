@@ -47,7 +47,7 @@ tuiles Normale et Gardien.
 
 Les scènes de `scenes/board/` portent la géométrie et l'apparence de toutes ces
 tuiles. Les quinze sont **taillées en grotte** : cinq maillages, un par tracé
-(`tools/blender/cave_tile.py`), que chaque scène pose avec le sol et les
+(`tools/blender/cave.py`), que chaque scène pose avec le sol et les
 décorations de son type.
 
 Côté moteur, **les onze effets sont joués** : le Pont ne supporte qu'un

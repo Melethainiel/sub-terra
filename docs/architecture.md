@@ -211,10 +211,9 @@ c'est ce qu'il vise qu'un clic joue. Le regard se recentre sur la direction du
 dernier pas quand la caméra change d'Explorateur, et la souris est rendue dès
 qu'un arbitrage réclame un bouton du HUD.
 
-Vu du dessus, le temple serait un couvercle de roche : `rock.gdshader` tranche
-donc les voûtes au-dessus de 1,20 m (`BoardView.ShowVaults`) et on regarde dans
-les galeries comme dans un plan. En vue FPS la coupe est hors de portée et le
-toit revient. Et l'Explorateur dont on emprunte les yeux ne dessine plus son
+Vu du dessus, le temple serait un couvercle de roche : chaque
+grotte est donc en deux morceaux, `Walls` et `Vault`, et `BoardView.ShowVaults`
+retire les voûtes pour qu'on regarde dans les galeries comme dans un plan. En vue FPS le toit revient. Et l'Explorateur dont on emprunte les yeux ne dessine plus son
 meeple, ni ceux qui partagent sa case : 1,70 m de capsule à cinquante centimètres
 de l'objectif ne laissaient rien voir d'autre.
 
@@ -308,41 +307,25 @@ par type et cette densité d'ouvertures.
 ## Le rendu des tuiles
 
 Chaque type de tuile est une scène de `scenes/board/` — `TileLava.tscn`,
-`TileGuardian.tscn`… — et les matériaux sont des `.tres` partagés dans
-`resources/materials/`. Retoucher la roche, c'est éditer un fichier ; retoucher
-une tuile, c'est ouvrir sa scène dans l'éditeur. Rien de visuel ne vit dans le
-code.
+`TileGuardian.tscn`… — qui assemble une grotte, un sol, un dessous et ses objets. Ce
+dont chaque type est peint et éclairé vit dans `scripts/Presentation/Temple.cs`.
 
-La roche n'est plus empilée en boîtes : elle est **taillée**. `tools/blender/
-cave_tile.py` part d'un bloc plein de 2 × 2 m, y creuse une galerie voûtée par
-côté ouvert et exporte le résultat en `.obj` dans `resources/models/`, que Godot
-importe comme un simple maillage. La scène de la tuile ne fait plus que poser ce
-maillage et glisser une dalle de sol dessous. Régénérer une forme :
+La roche est **sculptée** par `tools/blender/cave.py` : un bloc plein de 3 × 3 m, une
+galerie voûtée creusée par côté ouvert, le tout exporté dans
+`resources/models/temple/`. Régénérer une forme :
 
 ```
-blender --background --python tools/blender/cave_tile.py -- --shape Junction
+tools/blender/build.sh cave junction
 ```
 
 Deux règles tiennent le raccord entre tuiles : toutes les galeries sont creusées
-avec le **même profil d'arche**, et le bruit qui accidente la roche s'éteint en
-approchant des quatre plans de bord. Deux tuiles voisines, quelle que soit leur
-rotation, présentent donc exactement la même ouverture.
+avec le **même profil d'arche**, et ce qui accidente la roche s'éteint en approchant
+des bouches. Deux tuiles voisines, quelle que soit leur rotation, présentent donc
+exactement la même ouverture.
 
-Cinq maillages suffisent à tout le catalogue : un par tracé, que les quinze
-scènes se partagent. Chacun ne porte que la **forme** de la galerie — 3 à 5 000
-triangles, lissés. La
-roche elle-même, ses plaques, ses joints et son grain, est l'affaire de
-`resources/shaders/rock.gdshader` : un champ cellulaire échantillonné en position
-monde y casse la paroi en plaques, chacune inclinée à sa façon, avec des joints
-sombres où perce la chaleur de la montagne. Deux avantages sur de la géométrie :
-c'est dix fois plus léger, et comme le champ est en coordonnées monde il traverse
-les jointures de tuiles sans se répéter. Une tentative précédente portait tout ça
-en maillage — 25 700 triangles par tuile, et ça se lisait comme des gravats.
-
-Les sols suivent le même partage : `floor_stone.gdshader` dalle le chemin, et
-chaque type de tuile n'est qu'un jeu de couleurs sur ce shader — la Lave laisse
-sa chaleur monter entre les dalles (`seam_strength`), le Gardien teinte les
-siennes de violet. C'est un `.tres` par type, pas un shader par type.
+`resources/shaders/stone.gdshader` peint murs, sols et falaises : un seul shader, un
+jeu de couleurs par type de tuile. Il ouvre aussi les murs que le Sapeur démolit
+(paramètre d'instance `breached`).
 
 Une tuile taillée déclare les côtés qu'elle **mure** par un marqueur
 `Rock/Wall_{côté}` : c'est ce que `BoardView.VerifyGeometry` compare au tracé que
@@ -352,14 +335,10 @@ faisant office de marqueur. La rotation, elle, est appliquée au nœud à la pos
 Une scène manquante déclenche un avertissement et un repli sur `TileNormal`
 plutôt qu'un trou dans le temple.
 
-Deux scènes servent à regarder tout ça sans lancer de partie. `scenes/_gallery.tscn`
-pose les quinze tuiles en grille, chacune avec sa torche et son étiquette : c'est
-la vue d'ensemble du catalogue. `scenes/_preview.tscn` en tire une seule, à
-hauteur d'œil, et enregistre une image avant de rendre la main :
+Pour regarder toutes les tuiles sans lancer de partie, du dessus puis de l'intérieur :
 
 ```
-SUBTERRA_TILE=res://scenes/board/TileLava_Junction.tscn \
-SUBTERRA_SHOT=/tmp/tuile.png godot --path . res://scenes/_preview.tscn
+SUBTERRA_VIEW=tiles SUBTERRA_SHOT=/tmp/tuiles godot --path . res://scenes/_style_board.tscn
 ```
 
 Attention en ouvrant une tuile seule dans l'éditeur : la roche remplace

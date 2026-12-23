@@ -30,15 +30,7 @@ public partial class BoardView : Node3D
 
     private const string TileScenePath = "res://scenes/board/Tile{0}_{1}.tscn";
 
-    private const float TorchHeight = 1.5f;
-
-    private const float TorchRange = 3.9f;
-
-    private const float TorchEnergy = 4.5f;
-
-    private const float TorchAttenuation = 0.9f;
-
-    private const int RubblePieces = 3;
+    private const int RubblePieces = 4;
 
     /// <summary>The broken rock the scatter and the breaches are made of
     /// (tools/blender/props.py), about this wide before scaling.</summary>
@@ -47,66 +39,72 @@ public partial class BoardView : Node3D
 
     private const float RockChunkSize = 0.55f;
 
-    private const float RubbleMinSize = 0.12f;
+    private const float RubbleMinSize = 0.09f;
 
-    private const float RubbleMaxSize = 0.3f;
-
-    /// <summary>Where the vault runs, over the middle of a tile: what stalactites
-    /// hang from. A carved tile arches, so this only holds near the axis of a
-    /// passage — hence the short reach they are scattered over.</summary>
-    private const float VaultHeight = 2.15f;
-
-    private const int StalactitesMin = 1;
-
-    private const int StalactitesMax = 3;
-
-    /// <summary>Chance a given stalactite is caught mid-drip, glowing at the tip —
-    /// not every one, or the ceiling reads as a string of lamps instead of rock.</summary>
-    private const double DripChance = 0.55;
-
-    private static readonly Lazy<Material?> RubbleMaterial =
-        new(() => ResourceLoader.Load<Material>("res://resources/materials/rubble_rock.tres"));
-
-    private static readonly Lazy<Material?> RockMaterial =
-        new(() => ResourceLoader.Load<Material>("res://resources/materials/wall_rock.tres"));
-
-    private static readonly Lazy<Material?> DripMaterial =
-        new(() => ResourceLoader.Load<Material>("res://resources/materials/lava_drip.tres"));
+    private const float RubbleMaxSize = 0.24f;
 
     private readonly Dictionary<(TileKind Kind, TileShape Shape), PackedScene?> _scenes = [];
 
-    /// <summary>Where the rock is sliced off when looking down on the temple: above
-    /// the walking height, below the vault, so a gallery reads as a corridor with
-    /// walls rather than as a lid.</summary>
-    public const float CutawayHeight = 1.2f;
-
-    /// <summary>Out of reach: nothing is ever cut when standing inside.</summary>
-    private const float NoCutaway = 100f;
+    /// <summary>Whether the vaults are on, for someone walking inside, or lifted off for
+    /// the view from above.</summary>
+    private bool _roofed;
 
     /// <summary>The tiles drawn by the last <see cref="Render"/>, by cell. Names cannot
     /// be trusted for this: last render's nodes are still in the tree until the frame
     /// ends, and Godot renames a newcomer that would clash with one of them.</summary>
     private readonly Dictionary<Cell, Node3D> _tileNodes = [];
 
+    /// <summary>What each tile on the table was drawn from. One that has not changed is
+    /// left alone by the next <see cref="Render"/>: its fire goes on burning, and the
+    /// light bouncing round it does not have to be worked out again.</summary>
+    private readonly Dictionary<Cell, Look> _looks = [];
+
+    private sealed record Look(PlacedTile Tile, bool Buried, int Keys, int Unopened, int Breached);
+
     /// <summary>The node drawing the tile on <paramref name="cell"/>, if there is one.</summary>
     public Node3D? TileNode(Cell cell) => _tileNodes.GetValueOrDefault(cell);
 
     public static Vector3 ToWorld(Cell cell) => new(cell.Column * TileSize, 0f, cell.Row * TileSize);
 
-    /// <summary>
-    /// Slices the vaults off, or puts them back. The rock is one shared material, so
-    /// this is a single parameter for the whole temple rather than a pass over the
-    /// tiles.
-    /// </summary>
-    public static void ShowVaults(bool roofed)
+    /// <summary>Lifts the vaults off, or puts them back.</summary>
+    public void ShowVaults(bool roofed)
     {
-        if (RockMaterial.Value is ShaderMaterial rock)
+        if (_roofed == roofed)
         {
-            rock.SetShaderParameter("cutaway", roofed ? NoCutaway : CutawayHeight);
+            return;
+        }
+
+        _roofed = roofed;
+
+        foreach (var tile in _tileNodes.Values)
+        {
+            Roof(tile);
         }
     }
 
-    /// <summary>Clears and redraws the whole board. Cheap enough at this scale.</summary>
+    private void Roof(Node3D tile)
+    {
+        foreach (var part in tile.GetNode("Cave").FindChildren("Vault", owned: false).OfType<Node3D>())
+        {
+            part.Visible = _roofed;
+        }
+
+        foreach (var child in tile.GetChildren())
+        {
+            switch (child)
+            {
+                case Torch torch:
+                    torch.Hang(_roofed);
+                    break;
+
+                case MeshInstance3D dark when dark.Name.ToString().StartsWith("Unknown"):
+                    dark.Visible = _roofed;
+                    break;
+            }
+        }
+    }
+
+    /// <summary>Brings the table in line with the board, redrawing only what changed.</summary>
     /// <param name="pending">
     /// A tile that is not on the table yet — the orientation currently being weighed
     /// up for a tile just out of the bag. It is drawn like any other, because that is
@@ -130,33 +128,81 @@ public partial class BoardView : Node3D
         IReadOnlySet<Cell>? rubble = null,
         (Cell Hall, int Keys)? sanctuary = null)
     {
-        foreach (var child in GetChildren())
+        foreach (var breach in GetChildren().Where(child => !_tileNodes.ContainsValue((Node3D)child)))
         {
-            child.QueueFree();
+            breach.QueueFree();
         }
 
-        _tileNodes.Clear();
+        var laid = board.Tiles.ToDictionary(entry => entry.Key, entry => entry.Value);
 
-        foreach (var (cell, tile) in board.Tiles)
+        if (pending is { } weighed)
         {
-            AddTile(cell, tile, justHappened, rubble);
+            laid[weighed.Cell] = weighed.Tile;
         }
 
-        if (pending is { } laid)
+        foreach (var gone in _tileNodes.Keys.Where(cell => !laid.ContainsKey(cell)).ToList())
         {
-            AddTile(laid.Cell, laid.Tile, justHappened, rubble);
+            Remove(gone);
+        }
+
+        foreach (var (cell, tile) in laid)
+        {
+            var look = new Look(
+                tile,
+                rubble?.Contains(cell) ?? false,
+                sanctuary is { } lit && lit.Hall == cell ? lit.Keys : 0,
+                Unopened(cell, tile, laid, board.Demolished),
+                Breached(cell, tile, board.Demolished));
+
+            // Something happening here starts from a fresh tile, whatever the last one was
+            // in the middle of.
+            if (_looks.GetValueOrDefault(cell) == look && justHappened?.Any(e => CellOf(e) == cell) != true)
+            {
+                continue;
+            }
+
+            Remove(cell);
+            AddTile(cell, look, justHappened);
         }
 
         foreach (var edge in board.Demolished)
         {
             AddBreach(edge, board);
         }
-
-        if (sanctuary is { } lit && TileNode(lit.Hall) is { } hall)
-        {
-            SetKeys(hall, lit.Keys);
-        }
     }
+
+    /// <summary>Lays one tile down by itself, no board behind it — for the dev tools that
+    /// look at the tiles one by one.</summary>
+    internal Node3D Lay(Cell cell, PlacedTile tile, bool buried = false, int keys = 0, IReadOnlyCollection<CellEdge>? demolished = null)
+    {
+        AddTile(cell, new Look(tile, buried, keys, Unopened(cell, tile, [], demolished ?? []), Breached(cell, tile, demolished ?? [])), justHappened: null);
+        return _tileNodes[cell];
+    }
+
+    private void Remove(Cell cell)
+    {
+        if (_tileNodes.Remove(cell, out var node))
+        {
+            node.QueueFree();
+        }
+
+        _looks.Remove(cell);
+    }
+
+    /// <summary>The open sides of a tile that lead nowhere yet, one bit each.</summary>
+    private static int Unopened(Cell cell, PlacedTile tile, Dictionary<Cell, PlacedTile> laid, IReadOnlyCollection<CellEdge> demolished) =>
+        DirectionExtensions.All
+            .Where(side => (tile.IsOpen(side) || demolished.Contains(new CellEdge(cell, cell.Neighbour(side)))) && !laid.ContainsKey(cell.Neighbour(side)))
+            .Sum(side => 1 << (int)side);
+
+    /// <summary>The walls of a tile that a Demolition has brought down, one bit each.</summary>
+    private static int Breached(Cell cell, PlacedTile tile, IReadOnlyCollection<CellEdge> demolished) =>
+        DirectionExtensions.All
+            .Where(side => !tile.IsOpen(side) && demolished.Contains(new CellEdge(cell, cell.Neighbour(side))))
+            .Sum(side => 1 << (int)side);
+
+    /// <summary>Which way a side lies, in the world.</summary>
+    private static Vector3 Toward(Direction side) => ToWorld(new Cell(0, 0).Neighbour(side)).Normalized();
 
     /// <summary>The Keys laid in the Sanctuary, each standing on top of its lock pillar.</summary>
     private static void SetKeys(Node3D hall, int keys)
@@ -185,40 +231,30 @@ public partial class BoardView : Node3D
         var middle = (ToWorld(edge.Low) + ToWorld(edge.High)) / 2f;
         var along = (ToWorld(edge.High) - ToWorld(edge.Low)).Normalized();
         var across = along.Cross(Vector3.Up);
+        // Towards the side that has a floor.
+        var inside = board.IsOccupied(edge.Low) ? -along : along;
         var breach = new Node3D { Name = $"Breach_{edge}", Position = middle };
 
-        if (RubbleMaterial.Value is { } material)
+        // What is left of the wall: the big pieces against the sides of the hole, the small
+        // ones where people walk.
+        for (var i = 0; i < 14; i++)
         {
-            for (var i = 0; i < 5; i++)
+            var beside = i % 2 == 0 ? 1f : -1f;
+            var lying = i < 8;
+            var size = lying ? 0.42f + 0.07f * (i % 4) : 0.13f + 0.03f * (i % 3);
+            breach.AddChild(new MeshInstance3D
             {
-                var size = 0.18f + 0.05f * (i % 3);
-                breach.AddChild(new MeshInstance3D
-                {
-                    Mesh = RockChunks.Value[i % RockChunks.Value.Length],
-                    MaterialOverride = material,
-                    Scale = Vector3.One * (size / RockChunkSize),
-                    Position = across * (-0.6f + 0.3f * i) + along * (0.12f * ((i % 2) * 2 - 1)),
-                });
-            }
+                Mesh = RockChunks.Value[i % RockChunks.Value.Length],
+                MaterialOverride = Temple.Rubble,
+                Scale = Vector3.One * (size / RockChunkSize),
+                Position = lying
+                    ? across * beside * (0.64f + 0.06f * (i % 3)) + inside * (0.12f + 0.17f * (i / 2))
+                    : across * beside * (0.12f + 0.07f * (i - 8)) + inside * (0.1f + 0.2f * (i - 8)),
+                RotationDegrees = new Vector3(0f, i * 73f, 0f),
+            });
         }
 
-        // The crack the wall came down along: a line of light across the floor of the
-        // passage, which reads from above where the rock drawn over it cannot.
-        breach.AddChild(new MeshInstance3D
-        {
-            Name = "Crack",
-            Mesh = new BoxMesh { Size = new Vector3(1.3f, 0.02f, 0.08f) },
-            MaterialOverride = new StandardMaterial3D
-            {
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                AlbedoColor = Palette.Key,
-            },
-            Basis = new Basis(Vector3.Up, Mathf.Atan2(along.X, along.Z)),
-            Position = new Vector3(0f, 0.01f, 0f),
-        });
-
         // The Démolition marker lies on the floor just inside the tile it was laid from.
-        var inside = board.IsOccupied(edge.Low) ? -along : along;
         var marker = Miniature.Piece(Miniature.DemolitionMarker);
         marker.Scale = Vector3.One * 1.3f;
         marker.Position = inside * 0.45f + across * 0.35f;
@@ -244,12 +280,10 @@ public partial class BoardView : Node3D
         tileNode.AddChild(marker);
     }
 
-    private void AddTile(
-        Cell cell,
-        PlacedTile tile,
-        IReadOnlyList<GameEvent>? justHappened,
-        IReadOnlySet<Cell>? rubble)
+    private void AddTile(Cell cell, Look look, IReadOnlyList<GameEvent>? justHappened)
     {
+        var tile = look.Tile;
+
         if (SceneFor(tile.Definition) is not { } scene)
         {
             return;
@@ -258,25 +292,42 @@ public partial class BoardView : Node3D
         var node = scene.Instantiate<Node3D>();
         node.Name = $"Tile_{cell.Column}_{cell.Row}";
         node.Position = ToWorld(cell);
-        _tileNodes[cell] = node;
         node.RotationDegrees = new Vector3(0f, QuarterTurnDegrees * tile.Rotation, 0f);
+        _tileNodes[cell] = node;
+        _looks[cell] = look;
         AddChild(node);
 
         VerifyGeometry(node, tile, cell);
-        AddGlow(node, tile.Definition.Kind);
+
+        var kind = tile.Definition.Kind;
+        var shut = DirectionExtensions.All.Where(side => node.HasNode($"Rock/Wall_{side}"))
+            .Where(side => (look.Breached & (1 << (int)side.Rotate(tile.Rotation))) == 0)
+            .Select(Toward).ToList();
         ScatterRubble(node, cell);
-        ScatterStalactites(node, cell);
+        Temple.Dress(node, kind);
+        Temple.KnockThrough(node.GetNode("Cave"), DirectionExtensions.All.Select(side => (look.Breached & (1 << (int)side)) != 0).ToArray());
+        Temple.Light(node, kind, shut);
+
+        foreach (var side in DirectionExtensions.All.Where(side => (look.Unopened & (1 << (int)side)) != 0))
+        {
+            var dark = Temple.Unknown(Toward(side).Rotated(Vector3.Up, -node.Rotation.Y));
+            dark.Name = $"Unknown_{side}";
+            node.AddChild(dark);
+        }
 
         if (tile.Consolidated)
         {
             AddConsolidationMarker(node);
         }
 
+        SetKeys(node, look.Keys);
+        Roof(node);
+
         // Snapped to the board's truth first, so the animation an event triggers
         // right below always starts from — and lands back on — the right look.
         if (node is IRubbleAwareTile rubbleAware)
         {
-            rubbleAware.SetBuried(rubble?.Contains(cell) ?? false);
+            rubbleAware.SetBuried(look.Buried);
         }
 
         Announce(node, cell, justHappened);
@@ -289,6 +340,7 @@ public partial class BoardView : Node3D
         RuinsCollapsed collapsed => collapsed.Cell,
         RubbleCleared cleared => cleared.Cell,
         GuardianClearedRubble guardian => guardian.Cleared,
+        TileRevealed revealed => revealed.Cell,
         _ => null,
     };
 
@@ -308,98 +360,29 @@ public partial class BoardView : Node3D
     }
 
     /// <summary>
-    /// A torch's worth of light so a tile still reads once the camera is down at
-    /// eye height, where the overhead sun and fog barely reach. Tinted by what the
-    /// tile is, so a Guardian's alcove or a run of Lava is unmistakable even close up.
-    /// </summary>
-    private static void AddGlow(Node3D tileNode, TileKind kind)
-    {
-        var colour = Palette.TileGlow(kind);
-
-        tileNode.AddChild(new OmniLight3D
-        {
-            Name = "Glow",
-            Position = new Vector3(0f, TorchHeight, 0f),
-            LightColor = colour,
-            LightEnergy = TorchEnergy * Palette.TileGlowEnergyScale(kind),
-            OmniRange = TorchRange,
-            OmniAttenuation = TorchAttenuation,
-        });
-    }
-
-    /// <summary>
     /// A few loose chunks against the walls — the detail a carved box on its own
     /// can't give: broken silhouette at floor level, not just a painted surface.
     /// </summary>
     private static void ScatterRubble(Node3D tileNode, Cell cell)
     {
-        if (RubbleMaterial.Value is not { } material)
-        {
-            return;
-        }
-
-        var rng = new Random(HashCode.Combine(cell.Column, cell.Row, "rubble"));
+        // The same stones every time this tile is drawn, whatever the machine.
+        var rng = new Random((cell.Column * 7919) ^ (cell.Row * 104729));
 
         for (var i = 0; i < RubblePieces; i++)
         {
             var size = RubbleMinSize + (float)rng.NextDouble() * (RubbleMaxSize - RubbleMinSize);
-            var angle = (float)rng.NextDouble() * Mathf.Tau;
-            var radius = 0.85f + (float)rng.NextDouble() * 0.5f;
+            // Gathered in the corners of the passages, where feet push them.
+            var angle = Mathf.Pi / 4f + rng.Next(4) * Mathf.Pi / 2f + ((float)rng.NextDouble() - 0.5f) * 0.35f;
+            var radius = 0.88f + (float)rng.NextDouble() * 0.2f;
 
             tileNode.AddChild(new MeshInstance3D
             {
                 Name = $"Rubble_{i}",
                 Mesh = RockChunks.Value[i % RockChunks.Value.Length],
-                MaterialOverride = material,
+                MaterialOverride = Temple.Rock,
                 Scale = Vector3.One * (size / RockChunkSize),
                 Position = new Vector3(Mathf.Cos(angle) * radius, 0f, Mathf.Sin(angle) * radius),
                 RotationDegrees = new Vector3(0f, (float)rng.NextDouble() * 360f, 0f),
-            });
-        }
-    }
-
-    /// <summary>
-    /// A few spikes of rock hanging low enough to notice from an Explorer's eye
-    /// height — a ceiling that never breaks its own plane still reads as a lid.
-    /// Some are caught mid-drip, a bead of the mountain's own heat at the tip.
-    /// </summary>
-    private static void ScatterStalactites(Node3D tileNode, Cell cell)
-    {
-        if (RockMaterial.Value is not { } rock)
-        {
-            return;
-        }
-
-        var rng = new Random(HashCode.Combine(cell.Column, cell.Row, "stalactite"));
-        var count = rng.Next(StalactitesMin, StalactitesMax + 1);
-
-        for (var i = 0; i < count; i++)
-        {
-            var height = 0.33f + (float)rng.NextDouble() * 0.3f;
-            var radius = 0.07f + (float)rng.NextDouble() * 0.07f;
-            var angle = (float)rng.NextDouble() * Mathf.Tau;
-            var offset = 0.25f + (float)rng.NextDouble() * 0.35f;
-            var tip = new Vector3(Mathf.Cos(angle) * offset, VaultHeight - height, Mathf.Sin(angle) * offset);
-
-            tileNode.AddChild(new MeshInstance3D
-            {
-                Name = $"Stalactite_{i}",
-                Mesh = new CylinderMesh { TopRadius = radius, BottomRadius = 0f, Height = height, RadialSegments = 6 },
-                MaterialOverride = rock,
-                Position = tip + new Vector3(0f, height / 2f, 0f),
-            });
-
-            if (DripMaterial.Value is not { } drip || rng.NextDouble() > DripChance)
-            {
-                continue;
-            }
-
-            tileNode.AddChild(new MeshInstance3D
-            {
-                Name = $"Drip_{i}",
-                Mesh = new SphereMesh { Radius = radius * 0.9f, Height = radius * 1.8f, RadialSegments = 8, Rings = 4 },
-                MaterialOverride = drip,
-                Position = tip,
             });
         }
     }

@@ -40,8 +40,8 @@ public partial class Lobby : Control
     private Label _statusLabel = null!;
     private Control _joinField = null!;
     private LineEdit _addressInput = null!;
-    private HBoxContainer _carouselRow = null!;
-    private HBoxContainer _dotsRow = null!;
+    private GridContainer _rosterGrid = null!;
+    private Container _sheetHolder = null!;
     private VBoxContainer _partyList = null!;
     private Control _difficultyRow = null!;
     private LineEdit _seedInput = null!;
@@ -229,7 +229,7 @@ public partial class Lobby : Control
 
     // ------------------------------------------------------------- the choices
 
-    private void Take(string sheetId)
+    internal void Take(string sheetId)
     {
         if (IsHost)
         {
@@ -365,9 +365,7 @@ public partial class Lobby : Control
 
     private void BuildLayout()
     {
-        var background = new ColorRect { Color = Paper.Field, MouseFilter = MouseFilterEnum.Ignore };
-        background.SetAnchorsPreset(LayoutPreset.FullRect);
-        AddChild(background);
+        AddChild(Paper.Backdrop());
 
         var margin = new MarginContainer();
         margin.SetAnchorsPreset(LayoutPreset.FullRect);
@@ -389,7 +387,9 @@ public partial class Lobby : Control
         body.AddThemeConstantOverride("separation", 26);
         stage.AddChild(body);
 
-        body.AddChild(BuildLeft());
+        body.AddChild(BuildRoster());
+        _sheetHolder = new MarginContainer { CustomMinimumSize = new Vector2(400f, 0f) };
+        body.AddChild(_sheetHolder);
         body.AddChild(BuildRight());
     }
 
@@ -398,31 +398,13 @@ public partial class Lobby : Control
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 16);
 
-        var back = new Button
-        {
-            Text = "‹ Accueil",
-            Flat = true,
-            FocusMode = FocusModeEnum.None,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-        };
-        back.AddThemeStyleboxOverride("normal", new StyleBoxEmpty());
-        back.AddThemeStyleboxOverride("hover", new StyleBoxEmpty());
-        back.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        back.AddThemeFontSizeOverride("font_size", 14);
-        back.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.62f });
-        back.AddThemeColorOverride("font_hover_color", Paper.Sienna);
-        back.Pressed += () =>
+        var back = Paper.Link("‹ Accueil", () =>
         {
             Drop();
             GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn");
-        };
+        }, 22);
 
-        var title = new Label
-        {
-            Text = _mode == Session.LobbyMode.Solo ? "Partie solo" : "Partie coopérative",
-        };
-        title.AddThemeColorOverride("font_color", Paper.Ink);
-        title.AddThemeFontSizeOverride("font_size", 30);
+        var title = Paper.Title(_mode == Session.LobbyMode.Solo ? "Partie solo" : "Partie coopérative", 48, Paper.OnDark);
 
         row.AddChild(back);
         row.AddChild(title);
@@ -456,11 +438,10 @@ public partial class Lobby : Control
         var box = new HBoxContainer();
         box.AddThemeConstantOverride("separation", 6);
 
-        var label = new Label { Text = "Port", VerticalAlignment = VerticalAlignment.Center };
-        label.AddThemeColorOverride("font_color", Paper.Ink);
-        label.AddThemeFontSizeOverride("font_size", 12);
+        var label = Paper.Title("Port", 20, Paper.OnDark);
+        label.VerticalAlignment = VerticalAlignment.Center;
 
-        var input = new LineEdit { Text = Session.Port.ToString(), CustomMinimumSize = new Vector2(70, 0), MaxLength = 5 };
+        var input = new LineEdit { Text = Session.Port.ToString(), CustomMinimumSize = new Vector2(84, 0), MaxLength = 5 };
         Paper.TextField(input);
         input.TextChanged += text =>
         {
@@ -482,21 +463,11 @@ public partial class Lobby : Control
 
         _addressInput.Text = _addressText;
         _addressInput.PlaceholderText = "adresse de l'hôte";
-        _addressInput.CustomMinimumSize = new Vector2(170, 0);
+        _addressInput.CustomMinimumSize = new Vector2(210, 0);
         Paper.TextField(_addressInput);
         _addressInput.TextChanged += text => _addressText = text;
 
-        var join = new Button
-        {
-            Text = "Rejoindre",
-            FocusMode = FocusModeEnum.None,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-        };
-        join.AddThemeStyleboxOverride("normal", Paper.CardStyle(bg: Paper.CardSpine, borderWidth: 2f, radius: 8f));
-        join.AddThemeStyleboxOverride("hover", Paper.CardStyle(bg: Palette.Support, borderWidth: 2f, radius: 8f));
-        join.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        join.AddThemeColorOverride("font_color", Paper.Ink);
-        join.Pressed += Join;
+        var join = Paper.Button("Rejoindre", Join, 20, Palette.Support.Lerp(Paper.Card, 0.3f));
 
         box.AddChild(_addressInput);
         box.AddChild(join);
@@ -505,98 +476,46 @@ public partial class Lobby : Control
 
     private Control BuildStatusBanner()
     {
-        var panel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        panel.AddThemeStyleboxOverride("panel", Paper.CardStyle(bg: Paper.CardSpine, borderWidth: 2f, radius: 8f));
-
-        var row = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-        row.AddThemeConstantOverride("separation", 0);
-
-        var stripe = new ColorRect
-        {
-            Color = Palette.Choice,
-            CustomMinimumSize = new Vector2(4, 0),
-            MouseFilter = MouseFilterEnum.Ignore,
-        };
-
-        var pad = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
-        pad.AddThemeConstantOverride("margin_left", 12);
-        pad.AddThemeConstantOverride("margin_right", 12);
-        pad.AddThemeConstantOverride("margin_top", 8);
-        pad.AddThemeConstantOverride("margin_bottom", 8);
-
-        _statusLabel = new Label { MouseFilter = MouseFilterEnum.Ignore };
-        _statusLabel.AddThemeColorOverride("font_color", Paper.Ink);
-        _statusLabel.AddThemeFontSizeOverride("font_size", 13);
-
-        pad.AddChild(_statusLabel);
-        row.AddChild(stripe);
-        row.AddChild(pad);
-        panel.AddChild(row);
+        var panel = Paper.Sheet(16f, 6f, bg: Paper.CardSpine, border: Paper.Sienna, radius: 9f, lift: 3f);
+        panel.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _statusLabel = Paper.Text("", 17);
+        _statusLabel.VerticalAlignment = VerticalAlignment.Center;
+        _statusLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        panel.AddChild(_statusLabel);
         return panel;
     }
 
-    private Control BuildLeft()
+    /// <summary>Everybody who could come, all at once: a face each, in the colour of the seat
+    /// they have taken.</summary>
+    private Control BuildRoster()
     {
-        var col = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
-        col.AddThemeConstantOverride("separation", 8);
+        var col = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        col.AddThemeConstantOverride("separation", 10);
+        col.AddChild(Paper.Title("Les Explorateurs", 30, Paper.OnDark));
+        col.AddChild(Paper.Text("Un clic pour lire sa fiche, un second pour l'emmener ou le laisser.", 17, Paper.OnDark with { A = 0.8f }));
 
-        var heading = new Label { Text = "Les Explorateurs" };
-        heading.AddThemeColorOverride("font_color", Paper.Ink);
-        heading.AddThemeFontSizeOverride("font_size", 20);
-
-        var rosterHint = new Label
-        {
-            Text = "Clique la carte du centre pour la recruter (reclique pour la rendre) · une carte voisine pour la faire défiler.",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-        };
-        rosterHint.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.62f });
-        rosterHint.AddThemeFontSizeOverride("font_size", 13);
-
-        var carouselArea = new CenterContainer { SizeFlagsVertical = SizeFlags.ExpandFill };
-
-        _carouselRow = new HBoxContainer();
-        _carouselRow.AddThemeConstantOverride("separation", 18);
-        carouselArea.AddChild(_carouselRow);
-
-        _dotsRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        _dotsRow.AddThemeConstantOverride("separation", 8);
-        var dotsCenter = new CenterContainer();
-        dotsCenter.AddChild(_dotsRow);
-
-        col.AddChild(heading);
-        col.AddChild(rosterHint);
-        col.AddChild(carouselArea);
-        col.AddChild(dotsCenter);
+        _rosterGrid = new GridContainer { Columns = 4, SizeFlagsVertical = SizeFlags.ExpandFill };
+        _rosterGrid.AddThemeConstantOverride("h_separation", 14);
+        _rosterGrid.AddThemeConstantOverride("v_separation", 14);
+        col.AddChild(_rosterGrid);
         return col;
     }
 
     private Control BuildRight()
     {
-        var panel = new PanelContainer { CustomMinimumSize = new Vector2(400, 0) };
-        panel.AddThemeStyleboxOverride("panel", Paper.CardStyle());
-        panel.Material = Paper.Grain;
+        var panel = Paper.Sheet(24f, 20f, lift: 7f);
+        panel.CustomMinimumSize = new Vector2(390f, 0f);
 
         var col = new VBoxContainer();
-        col.AddThemeConstantOverride("separation", 14);
+        col.AddThemeConstantOverride("separation", 12);
+        panel.AddChild(col);
 
-        var margin = new MarginContainer();
-        margin.AddThemeConstantOverride("margin_left", 22);
-        margin.AddThemeConstantOverride("margin_right", 22);
-        margin.AddThemeConstantOverride("margin_top", 20);
-        margin.AddThemeConstantOverride("margin_bottom", 20);
-        margin.AddChild(col);
-        panel.AddChild(margin);
-
-        var heading = new Label { Text = "L'expédition" };
-        heading.AddThemeColorOverride("font_color", Paper.Ink);
-        heading.AddThemeFontSizeOverride("font_size", 21);
+        var heading = Paper.Title("L'expédition", 30, Paper.Sienna);
 
         _partyList = new VBoxContainer { CustomMinimumSize = new Vector2(0, 90) };
         _partyList.AddThemeConstantOverride("separation", 6);
 
-        var difficultyLabel = new Label { Text = "Difficulté" };
-        difficultyLabel.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.7f });
-        difficultyLabel.AddThemeFontSizeOverride("font_size", 12);
+        var difficultyLabel = Paper.Title("Difficulté", 20);
 
         var difficultyHolder = new VBoxContainer();
         difficultyHolder.AddThemeConstantOverride("separation", 6);
@@ -604,9 +523,7 @@ public partial class Lobby : Control
         _difficultyRow = new MarginContainer();
         difficultyHolder.AddChild(_difficultyRow);
 
-        var seedLabel = new Label { Text = "Graine" };
-        seedLabel.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.7f });
-        seedLabel.AddThemeFontSizeOverride("font_size", 12);
+        var seedLabel = Paper.Title("Graine", 20);
 
         _seedInput.PlaceholderText = "au hasard";
         Paper.TextField(_seedInput);
@@ -621,20 +538,10 @@ public partial class Lobby : Control
         seedHolder.AddChild(seedLabel);
         seedHolder.AddChild(_seedInput);
 
-        _startButton = new Button
-        {
-            Text = "Entrer dans le Temple",
-            FocusMode = FocusModeEnum.None,
-            CustomMinimumSize = new Vector2(0, 52),
-        };
-        _startButton.AddThemeFontSizeOverride("font_size", 18);
-        _startButton.AddThemeColorOverride("font_color", Paper.Ink);
-        _startButton.AddThemeColorOverride("font_disabled_color", Paper.Ink with { A = 0.5f });
-        _startButton.Pressed += Start;
+        _startButton = Paper.Button("Entrer dans le Temple", Start, 28, vertical: 11f);
 
-        _hintLabel = new Label { AutowrapMode = TextServer.AutowrapMode.WordSmart, HorizontalAlignment = HorizontalAlignment.Center };
-        _hintLabel.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.62f });
-        _hintLabel.AddThemeFontSizeOverride("font_size", 11);
+        _hintLabel = Paper.Text("", 15, Paper.Ink with { A = 0.75f }, wrap: true);
+        _hintLabel.HorizontalAlignment = HorizontalAlignment.Center;
 
         col.AddChild(heading);
         col.AddChild(_partyList);
@@ -652,14 +559,14 @@ public partial class Lobby : Control
 
     /// <summary>
     /// Redraws everything that can change after a claim, a difficulty pick, a
-    /// carousel step, or a link opening or closing. Rebuilt wholesale, the same way
+    /// face looked at, or a link opening or closing. Rebuilt wholesale, the same way
     /// the HUD redraws its own party row after every command — there are never many
     /// pieces, and it keeps a stale claim from ever lingering on screen.
     /// </summary>
     private void Refresh()
     {
         RefreshLinkRow();
-        RefreshCarousel();
+        RefreshRoster();
         RefreshPartyList();
         RefreshDifficulty();
 
@@ -668,10 +575,7 @@ public partial class Lobby : Control
 
         var canStart = IsHost && _party.Count >= ExplorerRoster.SmallestParty;
         _startButton.Disabled = !canStart;
-        _startButton.AddThemeStyleboxOverride("normal", Paper.CardStyle(bg: canStart ? Palette.Step : Paper.CardSpine, borderWidth: 3f, radius: 10f));
-        _startButton.AddThemeStyleboxOverride("disabled", Paper.CardStyle(bg: Paper.CardSpine, borderWidth: 3f, radius: 10f));
-        _startButton.AddThemeStyleboxOverride("hover", Paper.CardStyle(bg: canStart ? Palette.Step : Paper.CardSpine, borderWidth: 3f, radius: 10f));
-        _startButton.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        Paper.Dress(_startButton, 28, canStart ? Palette.Step.Lerp(Paper.Card, 0.25f) : null, vertical: 11f);
 
         _hintLabel.Text = (_mode == Session.LobbyMode.Coop && !IsHost)
             ? "Seul l'hôte peut lancer l'expédition."
@@ -718,200 +622,146 @@ public partial class Lobby : Control
         }));
     }
 
-    private void RefreshCarousel()
+    private void RefreshRoster()
     {
-        foreach (var child in _carouselRow.GetChildren())
+        foreach (var child in _rosterGrid.GetChildren().Concat(_sheetHolder.GetChildren()))
         {
             child.QueueFree();
         }
 
-        var count = _roster.Count;
-        var prev = (_focus - 1 + count) % count;
-        var next = (_focus + 1) % count;
-
-        _carouselRow.AddChild(BuildArrow("‹", () => Step(-1)));
-        _carouselRow.AddChild(BuildExplorerCard(_roster[prev], focused: false));
-        _carouselRow.AddChild(BuildExplorerCard(_roster[_focus], focused: true));
-        _carouselRow.AddChild(BuildExplorerCard(_roster[next], focused: false));
-        _carouselRow.AddChild(BuildArrow("›", () => Step(1)));
-
-        foreach (var child in _dotsRow.GetChildren())
+        for (var i = 0; i < _roster.Count; i++)
         {
-            child.QueueFree();
+            _rosterGrid.AddChild(BuildFace(i));
         }
 
-        for (var i = 0; i < count; i++)
-        {
-            var index = i;
-            var dot = new Button
-            {
-                CustomMinimumSize = new Vector2(9, 9),
-                FocusMode = FocusModeEnum.None,
-                MouseDefaultCursorShape = CursorShape.PointingHand,
-            };
-            var style = Paper.CardStyle(bg: i == _focus ? Paper.Ink : Paper.CardShade, borderWidth: 1f, radius: 5f);
-            dot.AddThemeStyleboxOverride("normal", style);
-            dot.AddThemeStyleboxOverride("hover", style);
-            dot.AddThemeStyleboxOverride("pressed", style);
-            dot.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-            dot.Pressed += () => { _focus = index; Refresh(); };
-            _dotsRow.AddChild(dot);
-        }
+        _sheetHolder.AddChild(BuildSheet(_roster[_focus]));
     }
 
-    private void Step(int delta)
+    /// <summary>One face of the roster. The first click looks at them, the next one takes
+    /// them along, or leaves them.</summary>
+    private Control BuildFace(int index)
     {
-        var count = _roster.Count;
-        _focus = ((_focus + delta) % count + count) % count;
-        Refresh();
-    }
-
-    private Control BuildArrow(string glyph, Action onPress)
-    {
-        var arrow = new Button
-        {
-            Text = glyph,
-            FocusMode = FocusModeEnum.None,
-            CustomMinimumSize = new Vector2(44, 44),
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-            // Round, not stretched down the whole height of the carousel.
-            SizeFlagsVertical = SizeFlags.ShrinkCenter,
-        };
-        arrow.AddThemeStyleboxOverride("normal", Paper.CardStyle(bg: Paper.CardSpine, borderWidth: 2f, radius: 22f));
-        arrow.AddThemeStyleboxOverride("hover", Paper.CardStyle(bg: Palette.Step, borderWidth: 2f, radius: 22f));
-        arrow.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        arrow.AddThemeColorOverride("font_color", Paper.Ink);
-        arrow.AddThemeFontSizeOverride("font_size", 20);
-        arrow.Pressed += onPress;
-        return arrow;
-    }
-
-    /// <summary>
-    /// One Explorer's card. The focused one — the centre of the carousel — recruits
-    /// or releases on a click and prints both abilities; the two flanking it are a
-    /// smaller preview that only ever changes which one is focused. The portrait is the
-    /// Explorer's own miniature, rendered live (<see cref="Portrait"/>).
-    /// </summary>
-    private Control BuildExplorerCard(ExplorerSheet sheet, bool focused)
-    {
+        var sheet = _roster[index];
         var order = _party.FindIndex(seat => seat.SheetId == sheet.Id);
-        var isPicked = order >= 0;
-        var mine = isPicked && _party[order].Peer == Me;
-        var seatColor = isPicked ? Palette.SeatColor(order) : Palette.For(sheet.Domain);
+        var taken = order >= 0;
+        var looked = index == _focus;
 
-        var width = focused ? 320f : 190f;
-
-        // A panel, not a Button: a Button does not lay its children out, so the card's
-        // contents got no width at all and every label wrapped after each letter.
-        var card = new PanelContainer
-        {
-            CustomMinimumSize = new Vector2(width, 0),
-            SizeFlagsVertical = SizeFlags.ShrinkCenter,
-            MouseFilter = MouseFilterEnum.Stop,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-            Modulate = focused ? Colors.White : Colors.White with { A = 0.55f },
-        };
-
-        var borderWidth = focused ? 3f : 2f;
-        var borderColor = isPicked ? seatColor : Paper.BorderLine;
-        card.AddThemeStyleboxOverride("panel", Paper.CardStyle(borderWidth: borderWidth, border: borderColor, radius: 16f));
-        card.Material = Paper.Grain;
-
-        Action pick = focused ? () => Take(sheet.Id) : () => { _focus = _roster.IndexOf(sheet); Refresh(); };
+        var card = Paper.Sheet(8f, 8f,
+            bg: taken ? Palette.SeatColor(order).Lerp(Paper.Card, 0.45f) : looked ? Paper.CardSpine : Paper.Card,
+            border: looked ? Paper.Sienna : null,
+            radius: 12f,
+            lift: looked ? 8f : 4f);
+        card.CustomMinimumSize = new Vector2(150f, 0f);
+        card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        card.SizeFlagsVertical = SizeFlags.ShrinkBegin;
+        card.MouseDefaultCursorShape = CursorShape.PointingHand;
         card.GuiInput += input =>
         {
-            if (input is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true })
+            if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true })
             {
-                Audio.Instance?.Play("ui_card", -8f);
-                pick();
+                return;
+            }
+
+            Audio.Instance?.Play("ui_card", -8f);
+
+            if (looked)
+            {
+                Take(sheet.Id);
+            }
+            else
+            {
+                _focus = index;
+                Refresh();
             }
         };
 
-        var pad = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
-        pad.AddThemeConstantOverride("margin_left", 14);
-        pad.AddThemeConstantOverride("margin_right", 14);
-        pad.AddThemeConstantOverride("margin_top", 14);
-        pad.AddThemeConstantOverride("margin_bottom", 14);
+        var col = new VBoxContainer();
+        col.AddThemeConstantOverride("separation", 2);
+        card.AddChild(col);
 
-        var col = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-        col.AddThemeConstantOverride("separation", 6);
+        var colour = taken ? Palette.SeatColor(order) : Palette.For(sheet.Domain).Lerp(new Color("8d7f86"), 0.5f);
+        var portrait = Paper.Portrait(sheet.Id, colour, new Vector2(0f, 108f));
+        col.AddChild(portrait);
 
-        var nameRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore };
-        nameRow.AddThemeConstantOverride("separation", 6);
-
-        if (isPicked)
+        if (taken)
         {
-            var badge = new Label { Text = order == 0 ? "★" : (order + 1).ToString() };
-            badge.AddThemeColorOverride("font_color", Paper.Sienna);
-            badge.AddThemeFontSizeOverride("font_size", focused ? 14 : 11);
-            nameRow.AddChild(badge);
+            var badge = order == 0 ? (Control)Paper.Icon("leader", 38f) : Paper.KeyCap((order + 1).ToString(), 18);
+            badge.Position = new Vector2(-8f, -8f);
+            portrait.AddChild(badge);
         }
 
-        var name = new Label
-        {
-            Text = sheet.Name,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            SizeFlagsHorizontal = SizeFlags.ExpandFill,
-        };
-        name.AddThemeColorOverride("font_color", Paper.Ink);
-        name.AddThemeFontSizeOverride("font_size", focused ? 20 : 14);
-        nameRow.AddChild(name);
-        col.AddChild(nameRow);
+        // One line whatever the name, so every card of the grid is the same height.
+        var name = Paper.Title(sheet.Name, sheet.Name.Length switch { > 20 => 13, > 16 => 16, _ => 20 });
+        name.HorizontalAlignment = HorizontalAlignment.Center;
+        name.VerticalAlignment = VerticalAlignment.Center;
+        name.CustomMinimumSize = new Vector2(0f, 26f);
+        name.ClipText = true;
+        col.AddChild(name);
 
-        if (isPicked && _mode == Session.LobbyMode.Coop)
+        var owner = taken && _mode == Session.LobbyMode.Coop ? Who(_party[order].Peer).TrimStart('—', ' ') : null;
+
+        if (owner is not null)
         {
-            var owner = new Label { Text = Who(_party[order].Peer), HorizontalAlignment = HorizontalAlignment.Center };
-            owner.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.6f });
-            owner.AddThemeFontSizeOverride("font_size", 10);
-            col.AddChild(owner);
+            var who = Paper.Text(owner, 14, Paper.Ink with { A = 0.8f });
+            who.HorizontalAlignment = HorizontalAlignment.Center;
+            who.CustomMinimumSize = new Vector2(0f, 18f);
+            col.AddChild(who);
+        }
+        else
+        {
+            var hearts = Paper.Hearts(sheet.MaxHealth, sheet.MaxHealth, 16f);
+            hearts.CustomMinimumSize = new Vector2(0f, 18f);
+            col.AddChild(hearts);
         }
 
-        if (focused)
-        {
-            var pill = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
-            var pillStyle = Paper.CardStyle(bg: Palette.For(sheet.Domain) with { A = 0.55f }, border: Paper.Ink with { A = 0.35f }, borderWidth: 1f, radius: 8f);
-            pillStyle.ContentMarginLeft = 10;
-            pillStyle.ContentMarginRight = 10;
-            pillStyle.ContentMarginTop = 2;
-            pillStyle.ContentMarginBottom = 2;
-            pill.AddThemeStyleboxOverride("panel", pillStyle);
-            var pillLabel = new Label { Text = Say(sheet.Domain) };
-            pillLabel.AddThemeColorOverride("font_color", Paper.Ink);
-            pillLabel.AddThemeFontSizeOverride("font_size", 12);
-            pill.AddChild(pillLabel);
-            var pillCenter = new CenterContainer { MouseFilter = MouseFilterEnum.Ignore };
-            pillCenter.AddChild(pill);
-            col.AddChild(pillCenter);
-        }
-
-        var figureCenter = new CenterContainer { MouseFilter = MouseFilterEnum.Ignore };
-        var figurePanel = new PanelContainer { CustomMinimumSize = new Vector2(0, focused ? 190 : 100) };
-        figurePanel.AddThemeStyleboxOverride("panel", Paper.CardStyle(bg: seatColor with { A = isPicked ? 0.3f : 0.16f }, borderWidth: 0f, radius: 12f));
-
-        figurePanel.AddChild(Portrait(sheet.Id, seatColor, isPicked, focused ? new Vector2(200, 200) : new Vector2(110, 110), turning: focused));
-        figureCenter.AddChild(figurePanel);
-        col.AddChild(figureCenter);
-
-        var hearts = new Label
-        {
-            Text = new string('♥', sheet.MaxHealth),
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        hearts.AddThemeColorOverride("font_color", Palette.Combat);
-        hearts.AddThemeFontSizeOverride("font_size", focused ? 13 : 10);
-        col.AddChild(hearts);
-
-        if (focused)
-        {
-            col.AddChild(BuildAbility(sheet.First));
-            col.AddChild(BuildAbility(sheet.Second));
-        }
-
-        pad.AddChild(col);
-        card.AddChild(pad);
-        LetClicksThrough(pad);
+        LetClicksThrough(col);
         return card;
+    }
+
+    /// <summary>The sheet of whoever is being looked at: their miniature turning on its base,
+    /// their domain, their hearts and what they alone can do.</summary>
+    private Control BuildSheet(ExplorerSheet sheet)
+    {
+        var order = _party.FindIndex(seat => seat.SheetId == sheet.Id);
+        var taken = order >= 0;
+        var mine = taken && _party[order].Peer == Me;
+        var colour = taken ? Palette.SeatColor(order) : Palette.For(sheet.Domain);
+
+        var panel = Paper.Sheet(22f, 18f, lift: 7f);
+        var col = new VBoxContainer();
+        col.AddThemeConstantOverride("separation", 8);
+        panel.AddChild(col);
+
+        var name = Paper.Title(sheet.Name, sheet.Name.Length > 20 ? 27 : 34, Paper.Sienna);
+        name.HorizontalAlignment = HorizontalAlignment.Center;
+        col.AddChild(name);
+
+        var facts = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        facts.AddThemeConstantOverride("separation", 12);
+        var domain = Paper.Sheet(10f, 1f, bg: Palette.For(sheet.Domain).Lerp(Paper.Card, 0.35f), radius: 7f, lift: 0f);
+        domain.AddChild(Paper.Title(Say(sheet.Domain), 17));
+        facts.AddChild(domain);
+        facts.AddChild(Paper.Hearts(sheet.MaxHealth, sheet.MaxHealth, 20f));
+        col.AddChild(facts);
+
+        var stage = new PanelContainer { SizeFlagsVertical = SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0f, 200f) };
+        stage.AddThemeStyleboxOverride("panel", Paper.CardStyle(bg: colour.Lerp(new Color("4a3a48"), 0.45f), radius: 11f));
+        stage.AddChild(Figurine(sheet.Id, taken ? colour : null));
+        col.AddChild(stage);
+
+        col.AddChild(BuildAbility(sheet.First));
+        col.AddChild(BuildAbility(sheet.Second));
+
+        var full = !taken && _party.Count >= ExplorerRoster.LargestParty;
+        var offer = Paper.Button(
+            taken ? (mine ? "Laisser au camp" : "Déjà pris") : full ? "L'expédition est complète" : "Emmener",
+            () => Take(sheet.Id),
+            24,
+            taken ? null : Palette.Step.Lerp(Paper.Card, 0.25f));
+        offer.Disabled = full || (taken && !mine);
+        col.AddChild(offer);
+
+        return panel;
     }
 
     /// <summary>Everything inside a card lets the mouse through to the card itself —
@@ -929,92 +779,43 @@ public partial class Lobby : Control
         }
     }
 
-    /// <summary>
-    /// The Explorer's own miniature, rendered live on its base and turning slowly on
-    /// the card — the figure that will stand at the table, in the seat's colour once
-    /// taken.
-    /// </summary>
-    private static Control Portrait(string sheetId, Color seatColor, bool isPicked, Vector2 size, bool turning)
+    /// <summary>The Explorer's own miniature, turning slowly on its base — the figure that
+    /// will stand at the table, in the seat's colour once taken.</summary>
+    private static Control Figurine(string sheetId, Color? seat)
     {
-        var frame = new SubViewportContainer { Stretch = true, CustomMinimumSize = size };
-        var view = new SubViewport
-        {
-            OwnWorld3D = true,
-            TransparentBg = true,
-            Msaa3D = Viewport.Msaa.Msaa4X,
-            Size = (Vector2I)(size * 2),
-        };
+        var frame = new SubViewportContainer { Stretch = true, MouseFilter = MouseFilterEnum.Ignore };
+        var view = new SubViewport { OwnWorld3D = true, TransparentBg = true, Msaa3D = Viewport.Msaa.Msaa4X };
         frame.AddChild(view);
 
-        var model = $"res://resources/models/figures/{sheetId}.glb";
-        var figure = Miniature.Stand(
-            ResourceLoader.Exists(model) ? model : "res://resources/models/figures/explorer_sketch.glb",
-            Miniature.ExplorerBase,
-            isPicked ? seatColor : null,
-            isPicked ? seatColor : null);
-        figure.RotationDegrees = new Vector3(0f, 25f, 0f);
+        var figure = Miniature.Stand($"res://resources/models/figures/{sheetId}.glb", Miniature.ExplorerBase, seat, seat);
+        figure.RotationDegrees = new Vector3(0f, -18f, 0f);
         view.AddChild(figure);
+        var spin = figure.CreateTween().SetLoops();
+        spin.TweenProperty(figure, "rotation:y", Mathf.Tau, 14f).AsRelative();
 
-        if (turning)
-        {
-            var spin = figure.CreateTween().SetLoops();
-            spin.TweenProperty(figure, "rotation:y", Mathf.Tau, 12f).AsRelative();
-        }
-
-        view.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35f, 30f, 0f), LightEnergy = 1.3f, LightColor = new Color(1f, 0.92f, 0.8f) });
-        view.AddChild(new OmniLight3D { Position = new Vector3(-0.6f, 1.6f, -1.2f), LightColor = new Color(0.6f, 0.7f, 1f), LightEnergy = 1.5f, OmniRange = 4f });
-        view.AddChild(new WorldEnvironment
-        {
-            Environment = new Godot.Environment
-            {
-                BackgroundMode = Godot.Environment.BGMode.ClearColor,
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = new Color(0.9f, 0.8f, 0.7f),
-                AmbientLightEnergy = 0.5f,
-                TonemapMode = Godot.Environment.ToneMapper.Filmic,
-            },
-        });
-
-        var camera = new Camera3D { Fov = 30f, Current = true };
+        Miniature.Studio(view);
+        var camera = new Camera3D { Fov = 25f, Current = true };
         view.AddChild(camera);
-        camera.LookAtFromPosition(new Vector3(0f, 1.2f, 4.1f), new Vector3(0f, 0.88f, 0f), Vector3.Up);
+        camera.LookAtFromPosition(new Vector3(0f, 1.5f, 5.1f), new Vector3(0f, 0.98f, 0f), Vector3.Up);
 
         return frame;
     }
 
     private static Control BuildAbility(Ability ability)
     {
-        var box = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-        box.AddThemeConstantOverride("separation", 1);
+        var box = new VBoxContainer();
+        box.AddThemeConstantOverride("separation", 0);
 
-        var rule = Paper.Divider(vertical: false);
-        rule.CustomMinimumSize = new Vector2(0, 1);
-
-        var head = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
-        head.AddThemeConstantOverride("separation", 6);
-
-        var name = new Label { Text = ability.Name };
-        name.AddThemeColorOverride("font_color", Paper.Ink);
-        name.AddThemeFontSizeOverride("font_size", 12);
-
-        var cost = new Label { Text = $"({ability.Cost})" };
-        cost.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.6f });
-        cost.AddThemeFontSizeOverride("font_size", 10);
-
-        head.AddChild(name);
+        var head = new HBoxContainer();
+        head.AddThemeConstantOverride("separation", 7);
+        head.AddChild(Paper.Icon(ability.IsPassive ? "passive" : "ability", 24f));
+        head.AddChild(Paper.Title(ability.Name, 21));
+        var cost = Paper.Text(ability.Cost, 15, Paper.Sienna);
+        cost.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         head.AddChild(cost);
-
-        var text = new Label
-        {
-            Text = ability.Text,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-        };
-        text.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.62f });
-        text.AddThemeFontSizeOverride("font_size", 10);
-
-        box.AddChild(rule);
         box.AddChild(head);
-        box.AddChild(text);
+
+        box.AddChild(Paper.Text(ability.Text, 16, wrap: true));
         return box;
     }
 
@@ -1025,51 +826,45 @@ public partial class Lobby : Control
             child.QueueFree();
         }
 
-        if (_party.Count == 0)
+        // A line for every seat, taken or not: how many are still to be found is there to see.
+        for (var index = 0; index < ExplorerRoster.LargestParty; index++)
         {
-            var empty = new Label { Text = "Aucun Explorateur pour l'instant." };
-            empty.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.4f });
-            empty.AddThemeFontSizeOverride("font_size", 13);
-            _partyList.AddChild(empty);
-            return;
+            _partyList.AddChild(index < _party.Count ? BuildSeat(_party[index], index) : BuildEmptySeat(index));
+        }
+    }
+
+    private Control BuildSeat(Session.Seat seat, int index)
+    {
+        var sheet = ExplorerRoster.Find(seat.SheetId)!;
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 10);
+        row.AddChild(Paper.Portrait(sheet.Id, Palette.SeatColor(index), new Vector2(46f, 42f), 2f));
+
+        var name = Paper.Title(sheet.Name, sheet.Name.Length > 18 ? 17 : 20);
+        name.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        name.ClipText = true;
+        row.AddChild(name);
+
+        if (_mode == Session.LobbyMode.Coop)
+        {
+            row.AddChild(Paper.Text(Who(seat.Peer).TrimStart('—', ' '), 14, Paper.Ink with { A = 0.7f }));
         }
 
-        foreach (var (seat, index) in _party.Select((seat, index) => (seat, index)))
+        if (index == 0)
         {
-            var sheet = ExplorerRoster.Find(seat.SheetId)!;
-
-            var row = new HBoxContainer();
-            row.AddThemeConstantOverride("separation", 8);
-
-            var swatch = new PanelContainer { CustomMinimumSize = new Vector2(12, 12) };
-            swatch.AddThemeStyleboxOverride("panel", Paper.CardStyle(bg: Palette.SeatColor(index), borderWidth: 1f, radius: 6f));
-
-            var label = new Label
-            {
-                Text = (index == 0 ? "★ " : "") + sheet.Name,
-                SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            };
-            label.AddThemeColorOverride("font_color", Paper.Ink);
-            label.AddThemeFontSizeOverride("font_size", 13);
-
-            var hearts = new Label { Text = new string('♥', sheet.MaxHealth) };
-            hearts.AddThemeColorOverride("font_color", Palette.Combat);
-            hearts.AddThemeFontSizeOverride("font_size", 11);
-
-            row.AddChild(swatch);
-            row.AddChild(label);
-            row.AddChild(hearts);
-
-            if (_mode == Session.LobbyMode.Coop)
-            {
-                var who = new Label { Text = Who(seat.Peer) };
-                who.AddThemeColorOverride("font_color", Paper.Ink with { A = 0.55f });
-                who.AddThemeFontSizeOverride("font_size", 10);
-                row.AddChild(who);
-            }
-
-            _partyList.AddChild(row);
+            row.AddChild(Paper.Icon("leader", 28f));
         }
+
+        return row;
+    }
+
+    private static Control BuildEmptySeat(int index)
+    {
+        var row = new HBoxContainer { Modulate = Colors.White with { A = index < ExplorerRoster.SmallestParty ? 0.75f : 0.4f } };
+        row.AddThemeConstantOverride("separation", 10);
+        row.AddChild(Paper.Portrait(null, Paper.CardShade, new Vector2(46f, 42f), 2f));
+        row.AddChild(Paper.Text(index < ExplorerRoster.SmallestParty ? "place à pourvoir" : "place libre", 17));
+        return row;
     }
 
     private void RefreshDifficulty()

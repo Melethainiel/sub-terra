@@ -1,72 +1,57 @@
-[gd_scene load_steps=8 format=3]
-[ext_resource type="ShaderMaterial" path="res://resources/materials/floor_rock.tres" id="floor_rock"]
-[ext_resource type="ShaderMaterial" path="res://resources/materials/wall_rock.tres" id="wall_rock"]
-[ext_resource type="StandardMaterial3D" path="res://resources/materials/spike_metal.tres" id="spike_metal"]
-[ext_resource type="ArrayMesh" path="res://resources/models/cave_crossroads.obj" id="cave"]
-[ext_resource type="Script" path="res://scripts/Presentation/SpikeTrapTile.cs" id="script"]
-[ext_resource type="ArrayMesh" path="res://resources/models/props/spike.obj" id="spike"]
-[ext_resource type="PackedScene" path="res://resources/models/props/spike_grate.glb" id="grate"]
+[gd_scene format=3]
 
-[sub_resource type="BoxMesh" id="Box_floor"]
-size = Vector3(3, 0.22, 3)
+[ext_resource type="Script" path="res://scripts/Presentation/SpikeTrapTile.cs" id="script"]
+[ext_resource type="PackedScene" path="res://resources/models/temple/floor_flags.glb" id="floor"]
+[ext_resource type="PackedScene" path="res://resources/models/temple/cliff.glb" id="cliff"]
+[ext_resource type="PackedScene" path="res://resources/models/temple/cave_crossroads.glb" id="cave"]
+[ext_resource type="PackedScene" path="res://resources/models/props/spike_grate.glb" id="spike_grate"]
+[ext_resource type="ArrayMesh" path="res://resources/models/props/spike.obj" id="spike"]
 
 [node name="TileSpikeTrapCrossroads" type="Node3D"]
 script = ExtResource("script")
 
-[node name="Floor" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.11, 0)
-mesh = SubResource("Box_floor")
-material_override = ExtResource("floor_rock")
+[node name="Floor" parent="." instance=ExtResource("floor")]
 
-[node name="Cave" type="MeshInstance3D" parent="."]
-mesh = ExtResource("cave")
-material_override = ExtResource("wall_rock")
+[node name="Under" parent="." instance=ExtResource("cliff")]
+
+[node name="Cave" parent="." instance=ExtResource("cave")]
 
 [node name="Rock" type="Node3D" parent="."]
+
+[node name="SpikeGrate" parent="." instance=ExtResource("spike_grate")]
 
 [node name="Spike_0_0" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.45, 0.03, -0.45)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_0_1" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.45, 0.03, 0)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_0_2" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.45, 0.03, 0.45)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_1_0" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, -0.45)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_1_1" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, 0)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_1_2" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, 0.45)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_2_0" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.45, 0.03, -0.45)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_2_1" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.45, 0.03, 0)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
 
 [node name="Spike_2_2" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.45, 0.03, 0.45)
 mesh = ExtResource("spike")
-material_override = ExtResource("spike_metal")
-
-[node name="SpikeGrate" parent="." instance=ExtResource("grate")]

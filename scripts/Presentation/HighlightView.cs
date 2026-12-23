@@ -32,16 +32,22 @@ public partial class HighlightView : Node3D
         Enemy,
     }
 
-    /// <summary>Just above the floor slab, so the patch reads as light on the stone.</summary>
-    private const float Height = 0.09f;
+    /// <summary>Just above the floor, when standing on it.</summary>
+    private const float OnTheFloor = 0.05f;
+
+    /// <summary>From above, over the broken walls: a frame round the whole cell, which
+    /// nothing on the tile can hide.</summary>
+    private const float OverTheWalls = Temple.WallTop + 0.1f;
+
+    private readonly Dictionary<(Hint, bool), Material> _lights = [];
 
     private static readonly QuadMesh Patch = new()
     {
-        Size = new Vector2(BoardView.TileSize * 0.86f, BoardView.TileSize * 0.86f),
+        Size = new Vector2(BoardView.TileSize, BoardView.TileSize),
         Orientation = PlaneMesh.OrientationEnum.Y,
     };
 
-    public void Render(IReadOnlyDictionary<Cell, Hint> hints, Cell? hovered)
+    public void Render(IReadOnlyDictionary<Cell, Hint> hints, Cell? hovered, bool inside)
     {
         foreach (var child in GetChildren())
         {
@@ -50,11 +56,11 @@ public partial class HighlightView : Node3D
 
         foreach (var (cell, hint) in hints)
         {
-            AddPatch(cell, hint, lit: cell == hovered);
+            AddPatch(cell, hint, lit: cell == hovered, inside);
         }
     }
 
-    private void AddPatch(Cell cell, Hint hint, bool lit)
+    private void AddPatch(Cell cell, Hint hint, bool lit, bool inside)
     {
         var colour = hint switch
         {
@@ -70,16 +76,22 @@ public partial class HighlightView : Node3D
         {
             Name = $"Hint_{cell.Column}_{cell.Row}",
             Mesh = Patch,
-            Position = BoardView.ToWorld(cell) + new Vector3(0f, Height, 0f),
-            MaterialOverride = new StandardMaterial3D
-            {
-                AlbedoColor = colour with { A = lit ? 0.5f : 0.14f },
-                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                EmissionEnabled = true,
-                Emission = colour,
-                EmissionEnergyMultiplier = lit ? 1.3f : 0.25f,
-            },
+            Position = BoardView.ToWorld(cell) + new Vector3(0f, inside ? OnTheFloor : OverTheWalls, 0f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            MaterialOverride = LightFor(hint, colour, lit),
         });
+    }
+
+    private Material LightFor(Hint hint, Color colour, bool lit)
+    {
+        if (!_lights.TryGetValue((hint, lit), out var light))
+        {
+            var made = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/hint.gdshader") };
+            made.SetShaderParameter("tint", colour);
+            made.SetShaderParameter("lit", lit ? 1f : 0f);
+            _lights[(hint, lit)] = light = made;
+        }
+
+        return light;
     }
 }

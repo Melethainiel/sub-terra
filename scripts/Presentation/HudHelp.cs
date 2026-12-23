@@ -45,8 +45,8 @@ public partial class Hud
         centre.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         veil.AddChild(centre);
 
-        var card = new PanelContainer { Material = Grain, MouseFilter = Control.MouseFilterEnum.Ignore };
-        card.AddThemeStyleboxOverride("panel", WithMargins(Paper.CardStyle(borderWidth: 3f, radius: 14f), 28, 20));
+        var card = Paper.Sheet(30f, 20f, lift: 9f);
+        card.MouseFilter = Control.MouseFilterEnum.Ignore;
         centre.AddChild(card);
 
         var columns = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -63,19 +63,24 @@ public partial class Hud
         Line(left, "Fin de manche : les Gardiens s'activent deux fois, l'Éruption avance (double si maudits).");
         Heading(left, "Les actions");
 
-        foreach (var card2 in ActionCards.All)
+        var actions = new GridContainer { Columns = 2, MouseFilter = Control.MouseFilterEnum.Ignore };
+        actions.AddThemeConstantOverride("h_separation", 18);
+        actions.AddThemeConstantOverride("v_separation", 3);
+        left.AddChild(actions);
+
+        foreach (var action in ActionCards.All)
         {
-            Line(left, $"{card2.Icon}  {card2.Name} — {card2.Cost}   [{card2.Key}]");
+            actions.AddChild(Pictured(action.Icon, $"{action.Name} — {action.Cost.Replace("—", "gratuit")}", 226f, action.Key));
         }
 
-        Line(left, "✦  Capacités de l'Explorateur — [1] et [2]");
+        actions.AddChild(Pictured("ability", "Capacités de l'Explorateur", 226f, "1 · 2"));
 
         var right = Column(columns);
         Heading(right, "Le dé de Péril");
 
         foreach (var (face, effect) in PerilEffects)
         {
-            Line(right, $"{Glyph(face)}  {face.Name()} — {effect}");
+            right.AddChild(Pictured(Drawn(face), $"{face.Name()} — {effect}", ColumnWidth));
         }
 
         Heading(right, "Au plateau");
@@ -89,33 +94,41 @@ public partial class Hud
         _help = veil;
     }
 
+    private const float ColumnWidth = 470f;
+
     private static VBoxContainer Column(Container parent)
     {
-        var column = new VBoxContainer { CustomMinimumSize = new Vector2(420f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
-        column.AddThemeConstantOverride("separation", 4);
+        var column = new VBoxContainer { CustomMinimumSize = new Vector2(ColumnWidth, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        column.AddThemeConstantOverride("separation", 5);
         parent.AddChild(column);
         return column;
     }
 
-    private static void Heading(Container column, string text)
-    {
-        var label = new Label { Text = text, MouseFilter = Control.MouseFilterEnum.Ignore };
-        label.AddThemeFontSizeOverride("font_size", 17);
-        label.AddThemeColorOverride("font_color", Paper.Sienna);
-        column.AddChild(label);
-    }
+    private static void Heading(Container column, string text) => column.AddChild(Paper.Title(text, 26, Paper.Sienna));
 
     private static void Line(Container column, string text)
     {
-        var label = new Label
-        {
-            Text = text,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            CustomMinimumSize = new Vector2(420f, 0f),
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-        };
-        label.AddThemeFontSizeOverride("font_size", 13);
-        label.AddThemeColorOverride("font_color", Ink);
+        var label = Paper.Text(text, 16, wrap: true);
+        label.CustomMinimumSize = new Vector2(ColumnWidth, 0f);
         column.AddChild(label);
+    }
+
+    /// <summary>A line with its drawing in front, and the key that goes with it behind.</summary>
+    private static Control Pictured(string icon, string text, float width, string? key = null)
+    {
+        var row = new HBoxContainer { CustomMinimumSize = new Vector2(width, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 8);
+        row.AddChild(Paper.Icon(icon, 28f));
+        var label = Paper.Text(text, 16, wrap: true);
+        label.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        row.AddChild(label);
+
+        if (key is not null)
+        {
+            row.AddChild(Paper.KeyCap(key, 13));
+        }
+
+        return row;
     }
 }

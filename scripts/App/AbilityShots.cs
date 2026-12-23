@@ -28,6 +28,9 @@ public partial class AbilityShots : Node
     {
         SaveGame.Enabled = false;
 
+        // Off the HUD: a tooltip up under the pointer swallows the first Échap.
+        GetViewport().PushInput(new InputEventMouseMotion { Position = new Vector2(800f, 450f), GlobalPosition = new Vector2(800f, 450f) }, inLocalCoords: true);
+
         await Scenario("soins", ["guerisseuse", "pretre", "guide"], async () =>
         {
             Press(Key.Space);

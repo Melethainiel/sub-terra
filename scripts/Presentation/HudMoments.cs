@@ -35,11 +35,11 @@ public partial class Hud
         switch (@event)
         {
             case PerilRolled peril:
-                ShowDie(Glyph(peril.Face), peril.Face.Name(), Faces(), Palette.Combat);
+                ShowDie(Drawn(peril.Face), peril.Face.Name(), [.. Enum.GetValues<PerilFace>().Select(Drawn)], Palette.Combat);
                 break;
 
             case DieRolled die:
-                ShowDie(Pips(die.Face), $"Le dé : {die.Face}", [.. Enumerable.Range(1, 6).Select(Pips)], Palette.Meta);
+                ShowDie($"die_{die.Face}", $"Le dé : {die.Face}", [.. Enumerable.Range(1, 6).Select(face => $"die_{face}")], Palette.Meta);
                 break;
 
             case GameEnded ended:
@@ -48,23 +48,16 @@ public partial class Hud
         }
     }
 
-    private static string[] Faces() => [.. Enum.GetValues<PerilFace>().Select(Glyph)];
-
-    private static string Glyph(PerilFace face) => face switch
+    /// <summary>The drawing of a Peril face — the sign carved on the die itself.</summary>
+    private static string Drawn(PerilFace face) => face switch
     {
-        PerilFace.Stumble => "↯",
-        PerilFace.Lava => "♨",
-        PerilFace.Collapse => "▼",
-        PerilFace.Trap => "✱",
-        PerilFace.WakeGuardian => "☗",
-        PerilFace.ActivateGuardians => "»",
-        _ => "?",
-    };
-
-    private static string Pips(int face) => face switch
-    {
-        >= 1 and <= 6 => ((char)('⚀' + face - 1)).ToString(),
-        _ => face.ToString(),
+        PerilFace.Stumble => "peril_stumble",
+        PerilFace.Lava => "peril_lava",
+        PerilFace.Collapse => "peril_collapse",
+        PerilFace.Trap => "peril_trap",
+        PerilFace.WakeGuardian => "peril_wake",
+        PerilFace.ActivateGuardians => "peril_activate",
+        _ => "help",
     };
 
     /// <summary>
@@ -82,25 +75,17 @@ public partial class Hud
             _die!.QueueFree();
         }
 
-        _die = new PanelContainer
-        {
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-            Material = Grain,
-        };
-        _die.AddThemeStyleboxOverride("panel", Paper.CardStyle(border: accent, borderWidth: 3f, radius: 12f) is var style
-            ? WithMargins(style, 18, 10)
-            : null);
+        _die = Paper.Sheet(24f, 12f, border: accent.Darkened(0.1f), lift: 8f);
+        _die.MouseFilter = Control.MouseFilterEnum.Ignore;
 
-        var column = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore, Alignment = BoxContainer.AlignmentMode.Center };
-        var glyph = new Label { Text = tumble[0], HorizontalAlignment = HorizontalAlignment.Center };
-        glyph.AddThemeFontSizeOverride("font_size", 54);
-        glyph.AddThemeColorOverride("font_color", Ink);
-        var caption = new Label { Text = " ", HorizontalAlignment = HorizontalAlignment.Center };
-        caption.AddThemeFontSizeOverride("font_size", 15);
-        caption.AddThemeColorOverride("font_color", Ink);
-        column.AddChild(glyph);
-        column.AddChild(caption);
-        _die.AddChild(column);
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore, Alignment = BoxContainer.AlignmentMode.Center };
+        row.AddThemeConstantOverride("separation", 14);
+        var picture = Paper.Icon(tumble[0], 74f);
+        var caption = Paper.Title(" ", 30);
+        caption.VerticalAlignment = VerticalAlignment.Center;
+        row.AddChild(picture);
+        row.AddChild(caption);
+        _die.AddChild(row);
 
         // Centred under the party bar: anchored on the middle of the top edge, with
         // offsets rather than a position, which Godot would read from the corner.
@@ -109,10 +94,10 @@ public partial class Hud
             MouseFilter = Control.MouseFilterEnum.Ignore,
             AnchorLeft = 0.5f,
             AnchorRight = 0.5f,
-            OffsetLeft = -110f,
-            OffsetRight = 110f,
-            OffsetTop = 186f,
-            OffsetBottom = 306f,
+            OffsetLeft = -260f,
+            OffsetRight = 260f,
+            OffsetTop = 206f,
+            OffsetBottom = 326f,
         };
         holder.AddChild(_die);
         AddChild(holder);
@@ -126,13 +111,13 @@ public partial class Hud
         for (var i = 1; i <= 5; i++)
         {
             var shown = tumble[(i * 7 + tumble.Length) % tumble.Length];
-            _dieTween.TweenCallback(Callable.From(() => glyph.Text = shown));
+            _dieTween.TweenCallback(Callable.From(() => picture.Texture = Paper.Drawing(shown)));
             _dieTween.TweenInterval(0.06f);
         }
 
         _dieTween.TweenCallback(Callable.From(() =>
         {
-            glyph.Text = face;
+            picture.Texture = Paper.Drawing(face);
             caption.Text = name;
         }));
         _dieTween.TweenInterval(DieShown);
@@ -145,15 +130,6 @@ public partial class Hud
                 card.QueueFree();
             }
         }));
-    }
-
-    private static StyleBoxFlat WithMargins(StyleBoxFlat style, int horizontal, int vertical)
-    {
-        style.ContentMarginLeft = horizontal;
-        style.ContentMarginRight = horizontal;
-        style.ContentMarginTop = vertical;
-        style.ContentMarginBottom = vertical;
-        return style;
     }
 
     /// <summary>How the rulebook ranks an ending, and what it means at the table.</summary>
@@ -181,39 +157,51 @@ public partial class Hud
         centre.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         veil.AddChild(centre);
 
-        var card = new PanelContainer { Material = Grain };
-        card.AddThemeStyleboxOverride("panel", WithMargins(
-            Paper.CardStyle(border: won ? Palette.Key : Palette.Combat, borderWidth: 4f, radius: 16f), 40, 28));
+        var card = Paper.Sheet(48f, 30f, border: won ? Palette.Key.Darkened(0.25f) : Palette.Combat, lift: 10f);
         centre.AddChild(card);
 
         var column = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
         column.AddThemeConstantOverride("separation", 14);
         card.AddChild(column);
 
-        var heading = new Label { Text = title, HorizontalAlignment = HorizontalAlignment.Center };
-        heading.AddThemeFontSizeOverride("font_size", 34);
-        heading.AddThemeColorOverride("font_color", won ? Paper.Sienna : Ink);
+        column.AddChild(Paper.Icon(won ? "artefact" : "volcano", 96f));
+
+        var heading = Paper.Title(title, 52, won ? Paper.Sienna : Ink);
+        heading.HorizontalAlignment = HorizontalAlignment.Center;
         column.AddChild(heading);
 
-        var sub = new Label { Text = line, HorizontalAlignment = HorizontalAlignment.Center };
-        sub.AddThemeFontSizeOverride("font_size", 16);
-        sub.AddThemeColorOverride("font_color", Ink);
+        var sub = Paper.Text(line, 20);
+        sub.HorizontalAlignment = HorizontalAlignment.Center;
         column.AddChild(sub);
 
         if (_shown is { } game)
         {
-            var fates = new Label
+            var fates = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+            fates.AddThemeConstantOverride("separation", 16);
+
+            foreach (var explorer in game.Explorers)
             {
-                Text = string.Join("\n", game.Explorers.Select(explorer => $"{explorer.Name} — {Fate(explorer)}")),
-                HorizontalAlignment = HorizontalAlignment.Center,
-            };
-            fates.AddThemeFontSizeOverride("font_size", 13);
-            fates.AddThemeColorOverride("font_color", Ink);
+                var one = new VBoxContainer { CustomMinimumSize = new Vector2(132f, 0f) };
+                var face = Paper.Portrait(explorer.Sheet?.Id, Palette.For(explorer.Id), new Vector2(96f, 96f));
+                face.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
+                face.Modulate = explorer.HasEscaped ? Colors.White : new Color(0.5f, 0.45f, 0.5f);
+                one.AddChild(face);
+
+                foreach (var (words, size, colour) in new[] { (explorer.Name, 17, Ink), (Fate(explorer), 14, Ink with { A = 0.75f }) })
+                {
+                    var said = size > 15 ? Paper.Title(words, size, colour) : Paper.Text(words, size, colour);
+                    said.HorizontalAlignment = HorizontalAlignment.Center;
+                    said.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+                    one.AddChild(said);
+                }
+
+                fates.AddChild(one);
+            }
+
             column.AddChild(fates);
 
-            var span = new Label { Text = $"Fin à la manche {game.Round + 1}, avec {game.Board.Tiles.Count} tuiles au Temple.", HorizontalAlignment = HorizontalAlignment.Center };
-            span.AddThemeFontSizeOverride("font_size", 12);
-            span.AddThemeColorOverride("font_color", Ink with { A = 0.7f });
+            var span = Paper.Text($"Fin à la manche {game.Round + 1}, avec {game.Board.Tiles.Count} tuiles au Temple.", 15, Ink with { A = 0.7f });
+            span.HorizontalAlignment = HorizontalAlignment.Center;
             column.AddChild(span);
         }
 
@@ -222,10 +210,10 @@ public partial class Hud
 
         if (CanReplay)
         {
-            buttons.AddChild(EndButton("Nouvelle expédition", again: true));
+            buttons.AddChild(Paper.Button("Nouvelle expédition", () => EmitSignal(SignalName.EndChosen, true), 24, Palette.Step.Lerp(Paper.Card, 0.3f)));
         }
 
-        buttons.AddChild(EndButton("Accueil", again: false));
+        buttons.AddChild(Paper.Button("Accueil", () => EmitSignal(SignalName.EndChosen, false), 24));
         column.AddChild(buttons);
 
         AddChild(veil);
@@ -245,17 +233,4 @@ public partial class Hud
         { IsDown: true } => "resté à terre dans la montagne",
         _ => "resté dans la montagne",
     };
-
-    private Button EndButton(string text, bool again)
-    {
-        var button = new Button { Text = text, FocusMode = Control.FocusModeEnum.None };
-        button.AddThemeFontSizeOverride("font_size", 16);
-        button.AddThemeColorOverride("font_color", Ink);
-        button.AddThemeColorOverride("font_hover_color", Ink);
-        button.AddThemeStyleboxOverride("normal", WithMargins(Paper.CardStyle(bg: Paper.CardSpine, borderWidth: 2f, radius: 8f), 16, 8));
-        button.AddThemeStyleboxOverride("hover", WithMargins(Paper.CardStyle(bg: again ? Palette.Step : Paper.CardShade, borderWidth: 2f, radius: 8f), 16, 8));
-        button.AddThemeStyleboxOverride("pressed", WithMargins(Paper.CardStyle(bg: Paper.CardShade, borderWidth: 2f, radius: 8f), 16, 8));
-        button.Pressed += () => EmitSignal(SignalName.EndChosen, again);
-        return button;
-    }
 }

@@ -24,27 +24,17 @@ public partial class Hud
     /// <summary>The Menu button, top right, for whoever looks for one before trying Échap.</summary>
     private void BuildMenuButton()
     {
-        var button = new Button
-        {
-            Text = "☰  Menu",
-            FocusMode = Control.FocusModeEnum.None,
-            MouseDefaultCursorShape = Control.CursorShape.PointingHand,
-            AnchorLeft = 1f,
-            AnchorRight = 1f,
-            OffsetLeft = -118f,
-            OffsetRight = -16f,
-            OffsetTop = 14f,
-            OffsetBottom = 48f,
-        };
-        button.AddThemeStyleboxOverride("normal", WithMargins(Paper.CardStyle(bg: Parchment, borderWidth: 2f, radius: 8f), 10, 4));
-        button.AddThemeStyleboxOverride("hover", WithMargins(Paper.CardStyle(bg: Paper.CardSpine, border: Paper.Sienna, borderWidth: 2f, radius: 8f), 10, 4));
-        button.AddThemeStyleboxOverride("pressed", WithMargins(Paper.CardStyle(bg: ParchmentShade, borderWidth: 2f, radius: 8f), 10, 4));
-        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        button.AddThemeColorOverride("font_color", Ink);
-        button.AddThemeColorOverride("font_hover_color", Ink);
-        button.AddThemeFontSizeOverride("font_size", 14);
-        button.Material = Grain;
-        button.Pressed += () => EmitSignal(SignalName.MenuChosen, "open");
+        var button = Paper.Button("Menu", () => EmitSignal(SignalName.MenuChosen, "open"), 20, horizontal: 14f, vertical: 5f);
+        button.Icon = Paper.Drawing("menu");
+        button.TextureFilter = CanvasItem.TextureFilterEnum.LinearWithMipmaps;
+        button.AddThemeConstantOverride("icon_max_width", 22);
+        button.AddThemeConstantOverride("h_separation", 8);
+        button.ExpandIcon = true;
+        button.AnchorLeft = button.AnchorRight = 1f;
+        button.OffsetLeft = -128f;
+        button.OffsetRight = -18f;
+        button.OffsetTop = 16f;
+        button.OffsetBottom = 54f;
         AddChild(button);
     }
 
@@ -66,58 +56,39 @@ public partial class Hud
         centre.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         veil.AddChild(centre);
 
-        var card = new PanelContainer { Material = Grain, CustomMinimumSize = new Vector2(360f, 0f) };
-        card.AddThemeStyleboxOverride("panel", WithMargins(Paper.CardStyle(borderWidth: 3f, radius: 14f), 30, 22));
+        var card = Paper.Sheet(34f, 24f, lift: 9f);
+        card.CustomMinimumSize = new Vector2(400f, 0f);
         centre.AddChild(card);
 
         var column = new VBoxContainer();
-        column.AddThemeConstantOverride("separation", 10);
+        column.AddThemeConstantOverride("separation", 13);
         card.AddChild(column);
 
-        var title = new Label { Text = "Menu", HorizontalAlignment = HorizontalAlignment.Center };
-        title.AddThemeFontSizeOverride("font_size", 26);
-        title.AddThemeColorOverride("font_color", Paper.Sienna);
+        var title = Paper.Title("Une halte", 40, Paper.Sienna);
+        title.HorizontalAlignment = HorizontalAlignment.Center;
         column.AddChild(title);
 
-        column.AddChild(MenuButton("Reprendre la partie", "resume", primary: true));
+        void Offer(string text, string choice, Color? bg = null) =>
+            column.AddChild(Paper.Button(text, () => EmitSignal(SignalName.MenuChosen, choice), 22, bg));
+
+        Offer("Reprendre la partie", "resume", Palette.Step.Lerp(Paper.Card, 0.3f));
 
         if (canSave)
         {
-            column.AddChild(MenuButton("Sauvegarder", "save"));
+            Offer("Sauvegarder", "save");
         }
 
-        column.AddChild(MenuButton("Aide (F1)", "help"));
-        column.AddChild(MenuButton("Quitter vers l'accueil", "home"));
-        column.AddChild(MenuButton("Quitter le jeu", "quit"));
+        Offer("Aide (F1)", "help");
+        Offer("Quitter vers l'accueil", "home");
+        Offer("Quitter le jeu", "quit");
 
-        var note = new Label
-        {
-            Text = saveNote,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            CustomMinimumSize = new Vector2(300f, 0f),
-        };
-        note.AddThemeFontSizeOverride("font_size", 12);
-        note.AddThemeColorOverride("font_color", Ink with { A = 0.7f });
+        var note = Paper.Text(saveNote, 15, Ink with { A = 0.75f }, wrap: true);
+        note.HorizontalAlignment = HorizontalAlignment.Center;
+        note.CustomMinimumSize = new Vector2(320f, 0f);
         column.AddChild(note);
 
         AddChild(veil);
         _menu = veil;
-    }
-
-    private Button MenuButton(string text, string choice, bool primary = false)
-    {
-        var button = new Button { Text = text, FocusMode = Control.FocusModeEnum.None, MouseDefaultCursorShape = Control.CursorShape.PointingHand };
-        var rest = Paper.CardStyle(bg: primary ? Palette.Step with { A = 0.55f } : Paper.CardSpine, borderWidth: 2f, radius: 8f);
-        button.AddThemeStyleboxOverride("normal", WithMargins(rest, 16, 7));
-        button.AddThemeStyleboxOverride("hover", WithMargins(Paper.CardStyle(bg: Paper.CardShade, border: Paper.Sienna, borderWidth: 2f, radius: 8f), 16, 7));
-        button.AddThemeStyleboxOverride("pressed", WithMargins(Paper.CardStyle(bg: Paper.CardShade, borderWidth: 2f, radius: 8f), 16, 7));
-        button.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
-        button.AddThemeColorOverride("font_color", Ink);
-        button.AddThemeColorOverride("font_hover_color", Ink);
-        button.AddThemeFontSizeOverride("font_size", 16);
-        button.Pressed += () => EmitSignal(SignalName.MenuChosen, choice);
-        return button;
     }
 
     /// <summary>A short line under the party bar that says something was done, then goes.</summary>
@@ -128,22 +99,12 @@ public partial class Hud
             _toast!.QueueFree();
         }
 
-        var toast = new PanelContainer
-        {
-            MouseFilter = Control.MouseFilterEnum.Ignore,
-            Material = Grain,
-            AnchorLeft = 0.5f,
-            AnchorRight = 0.5f,
-            OffsetLeft = -150f,
-            OffsetRight = 150f,
-            OffsetTop = 190f,
-            GrowHorizontal = Control.GrowDirection.Both,
-        };
-        toast.AddThemeStyleboxOverride("panel", WithMargins(Paper.CardStyle(border: Palette.Support, borderWidth: 2f, radius: 8f), 14, 6));
-        var label = new Label { Text = text, HorizontalAlignment = HorizontalAlignment.Center };
-        label.AddThemeFontSizeOverride("font_size", 14);
-        label.AddThemeColorOverride("font_color", Ink);
-        toast.AddChild(label);
+        var toast = Paper.Sheet(20f, 7f, border: Palette.Support.Darkened(0.2f), radius: 9f);
+        toast.MouseFilter = Control.MouseFilterEnum.Ignore;
+        toast.AnchorLeft = toast.AnchorRight = 0.5f;
+        toast.OffsetTop = 206f;
+        toast.GrowHorizontal = Control.GrowDirection.Both;
+        toast.AddChild(Paper.Title(text, 20));
         AddChild(toast);
         _toast = toast;
 

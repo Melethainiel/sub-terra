@@ -35,6 +35,9 @@ public partial class TableShots : Node
         AddChild(table);
 
         await Settle(20);
+        // Off the HUD: a tooltip up under the pointer swallows the first Échap.
+        GetViewport().PushInput(new InputEventMouseMotion { Position = new Vector2(800f, 450f), GlobalPosition = new Vector2(800f, 450f) }, inLocalCoords: true);
+        await Settle(4);
         await Shoot("overview");
 
         // Échap with nothing to back out of opens the menu, and the table stops
@@ -61,6 +64,11 @@ public partial class TableShots : Node
         Look(new Vector2(140f, -30f));
         await Settle(6);
         await Shoot("fps_tourne");
+
+        // Down the gallery, where there is something to see.
+        Look(new Vector2(460f, 30f));
+        await Settle(40);
+        await Shoot("fps_galerie");
 
         Press(Key.Escape);
         await Settle(10);

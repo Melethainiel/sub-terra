@@ -11,46 +11,46 @@ namespace SubTerra.Presentation;
 public static class Miniature
 {
     /// <summary>
-    /// One paint per part. <c>Bright</c> is the cartoon candidate's colour, <c>Painted</c>
-    /// the miniature's; the chosen look sits between the two (<see cref="Blend"/>).
+    /// One paint per part: its colour, how much it shines like metal, how much it burns.
+    /// What glows has no ink line; <c>Clear</c> is glass, seen through.
     /// </summary>
-    public readonly record struct Paint(Color Bright, Color Painted, float Metal, float Rough, float Glow)
-    {
-        public Color Chosen => Painted.Lerp(Bright, Blend);
-    }
+    public readonly record struct Paint(Color Colour, float Shine = 0f, float Glow = 0f, bool Clear = false, float Wash = 0.8f);
 
-    /// <summary>How far the painted colours lean towards the bright ones: enough for a
-    /// figure to stand out of the rock seen from above, not so far it turns cartoon.</summary>
-    public const float Blend = 0.45f;
+    /// <summary>Least thickness of the ink line, in metres; from afar the shader holds it
+    /// to a width in pixels instead.</summary>
+    public const float InkThickness = 0.009f;
 
-    /// <summary>Thickness of the ink line, in metres — half the cartoon candidate's.</summary>
-    public const float InkThickness = 0.016f;
+    public const float ExplorerBase = 0.27f;
 
-    public const float ExplorerBase = 0.24f;
+    public const float GuardianBase = 0.4f;
 
-    public const float GuardianBase = 0.32f;
+    /// <summary>How high a figure stands on its base (tools/blender/props.py, <c>base</c>).</summary>
+    private const float BaseHeight = 0.075f;
 
-    private const float BaseHeight = 0.06f;
+    private static Paint Of(string hex, float shine = 0f, float glow = 0f, bool clear = false, float wash = 0.8f) => new(new Color(hex), shine, glow, clear, wash);
 
     public static readonly IReadOnlyDictionary<string, Paint> Paints = new Dictionary<string, Paint>
     {
-        ["Obsidian"] = new(new Color(0.1f, 0.08f, 0.09f), new Color(0.05f, 0.04f, 0.045f), 0.3f, 0.35f, 0f),
-        ["Glyph"] = new(new Color(1f, 0.45f, 0.1f), new Color(1f, 0.4f, 0.08f), 0f, 1f, 1.6f),
-        ["Gold"] = new(new Color(1f, 0.8f, 0.32f), new Color(0.85f, 0.62f, 0.22f), 0.9f, 0.3f, 0f),
-        ["Hair"] = new(new Color(0.42f, 0.24f, 0.12f), new Color(0.22f, 0.14f, 0.09f), 0f, 0.8f, 0f),
-        ["Skin"] = new(new Color(0.96f, 0.72f, 0.55f), new Color(0.82f, 0.6f, 0.48f), 0f, 0.7f, 0f),
-        ["Cloth"] = new(new Color(0.25f, 0.42f, 0.66f), new Color(0.2f, 0.26f, 0.34f), 0f, 0.9f, 0f),
-        ["Coat"] = new(new Color(0.9f, 0.64f, 0.2f), new Color(0.52f, 0.45f, 0.29f), 0f, 0.85f, 0f),
-        ["Leather"] = new(new Color(0.52f, 0.28f, 0.14f), new Color(0.34f, 0.2f, 0.12f), 0f, 0.6f, 0f),
-        ["Accent"] = new(new Color(0.88f, 0.18f, 0.14f), new Color(0.55f, 0.1f, 0.08f), 0f, 0.6f, 0f),
-        ["Metal"] = new(new Color(0.82f, 0.8f, 0.72f), new Color(0.78f, 0.76f, 0.74f), 0.9f, 0.3f, 0f),
-        ["Wood"] = new(new Color(0.5f, 0.32f, 0.18f), new Color(0.36f, 0.24f, 0.15f), 0f, 0.8f, 0f),
-        ["Flame"] = new(new Color(1f, 0.62f, 0.15f), new Color(1f, 0.55f, 0.15f), 0f, 1f, 3f),
-        ["Ash"] = new(new Color(0.3f, 0.26f, 0.32f), new Color(0.16f, 0.15f, 0.16f), 0f, 0.9f, 0f),
-        ["Armor"] = new(new Color(0.45f, 0.36f, 0.4f), new Color(0.26f, 0.23f, 0.23f), 0.2f, 0.75f, 0f),
-        ["Bone"] = new(new Color(0.94f, 0.88f, 0.7f), new Color(0.78f, 0.74f, 0.63f), 0f, 0.6f, 0f),
-        ["Ember"] = new(new Color(1f, 0.38f, 0.08f), new Color(1f, 0.32f, 0.06f), 0f, 1f, 4f),
+        // People.
+        ["Skin"] = Of("e8ab84"), ["SkinTan"] = Of("c47f52"), ["SkinDark"] = Of("8a5236"), ["Lips"] = Of("c4605a", wash: 0.15f),
+        ["Eye"] = Of("fffaf0", wash: 0.1f), ["Pupil"] = Of("22161a", wash: 0f),
+        ["Hair"] = Of("6b4127"), ["HairBlack"] = Of("33283a"), ["HairRed"] = Of("b8502a"), ["HairBlond"] = Of("d9a24a"), ["HairGrey"] = Of("b9b3ad"),
+        // What they wear. The coat is the seat's own colour; everything else stays off it.
+        ["Coat"] = Of("b89a68"), ["Cloth"] = Of("4a5273"), ["Khaki"] = Of("8c7a55"), ["Linen"] = Of("e6d8b8"), ["Canvas"] = Of("a89468"),
+        ["Olive"] = Of("69703f"), ["Wine"] = Of("7d2438"), ["Accent"] = Of("bf3a2b"), ["Felt"] = Of("5a3d33"), ["Fur"] = Of("d8c7a8"),
+        ["Leather"] = Of("8e5330"), ["LeatherDark"] = Of("543527"), ["Boot"] = Of("6b4029"), ["Sole"] = Of("2e2222"),
+        // What they carry.
+        ["Steel"] = Of("a9b2bd", 0.9f), ["Iron"] = Of("5b5a63", 0.6f), ["Brass"] = Of("b9803a", 0.8f), ["Gold"] = Of("e0a02e", 1f), ["Metal"] = Of("a9b2bd", 0.9f),
+        ["Wood"] = Of("8a5a34"), ["Rope"] = Of("c2a068"), ["Paper"] = Of("ecdcb4"), ["Leaf"] = Of("6d9440"), ["Stone"] = Of("a0938c"),
+        ["Glass"] = Of("bfe6e4", 1f, 0f, clear: true), ["Potion"] = Of("58e08a", 0f, 1.6f),
+        // The temple's own.
+        ["Obsidian"] = Of("4a4058", 0.35f), ["Armor"] = Of("6f6276", 0.1f), ["Ash"] = Of("3a3240"), ["Bone"] = Of("ead9b0"),
+        ["Flame"] = Of("ffb13d", 0f, 3.2f), ["Ember"] = Of("ff5a1c", 0f, 3f), ["Glyph"] = Of("ff7a28", 0f, 1.8f), ["Rune"] = Of("a45cff", 0f, 1.7f), ["GoldGlow"] = Of("ffc24a", 0f, 1.7f),
+        // The pieces' bases: Seat takes the player's colour.
+        ["BaseRim"] = Of("2b222a"), ["Seat"] = Of("8d7f86"),
     };
+
+    private const string Base = "res://resources/models/props/base.glb";
 
     public const string Key = "res://resources/models/props/key.glb";
 
@@ -65,7 +65,7 @@ public static class Miniature
     private static readonly Dictionary<string, PackedScene> Figures = [];
 
     /// <summary>A piece that stands on no base — the Key, the Artefact — painted like the rest.</summary>
-    public static Node3D Piece(string path)
+    public static Node3D Piece(string path, Color? livery = null)
     {
         if (!Figures.TryGetValue(path, out var scene))
         {
@@ -73,7 +73,7 @@ public static class Miniature
         }
 
         var piece = scene.Instantiate<Node3D>();
-        Dress(piece);
+        Dress(piece, livery);
         return piece;
     }
 
@@ -89,20 +89,10 @@ public static class Miniature
     {
         var stand = new Node3D();
 
-        var rim = new MeshInstance3D
-        {
-            Name = "Base",
-            Mesh = new CylinderMesh { TopRadius = baseRadius, BottomRadius = baseRadius + 0.02f, Height = BaseHeight, RadialSegments = 32 },
-            MaterialOverride = BaseRim,
-            Position = new Vector3(0f, BaseHeight / 2f, 0f),
-        };
-        rim.AddChild(new MeshInstance3D
-        {
-            Mesh = new CylinderMesh { TopRadius = baseRadius - 0.015f, BottomRadius = baseRadius - 0.015f, Height = 0.01f, RadialSegments = 32 },
-            MaterialOverride = ring is { } colour ? RingFor(colour) : BaseTop,
-            Position = new Vector3(0f, BaseHeight / 2f + 0.002f, 0f),
-        });
-        stand.AddChild(rim);
+        var plinth = Piece(Base, ring);
+        plinth.Name = "Base";
+        plinth.Scale = new Vector3(baseRadius, 1f, baseRadius);
+        stand.AddChild(plinth);
 
         if (ring is { } seat)
         {
@@ -110,10 +100,11 @@ public static class Miniature
             stand.AddChild(new MeshInstance3D
             {
                 Name = "Ring",
-                Mesh = new TorusMesh { InnerRadius = baseRadius + 0.05f, OuterRadius = baseRadius + 0.2f, Rings = 32, RingSegments = 6 },
+                Mesh = Halo,
                 MaterialOverride = GlowFor(seat),
-                Scale = new Vector3(1f, 0.25f, 1f),
-                Position = new Vector3(0f, 0.02f, 0f),
+                Scale = Vector3.One * (baseRadius * 2f + 0.34f),
+                Position = new Vector3(0f, 0.022f, 0f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             });
         }
 
@@ -131,6 +122,39 @@ public static class Miniature
         return stand;
     }
 
+    /// <summary>The light a figure is shown in on its own, on a card: a warm lamp in front,
+    /// a cold one behind, nothing around.</summary>
+    public static void Studio(Node view)
+    {
+        view.AddChild(new DirectionalLight3D
+        {
+            RotationDegrees = new Vector3(-42f, 38f, 0f),
+            LightColor = new Color(1f, 0.88f, 0.74f),
+            LightEnergy = 1.7f,
+            ShadowEnabled = true,
+        });
+        view.AddChild(new DirectionalLight3D
+        {
+            RotationDegrees = new Vector3(-25f, 205f, 0f),
+            LightColor = new Color(0.5f, 0.6f, 1f),
+            LightEnergy = 0.9f,
+        });
+        view.AddChild(new WorldEnvironment
+        {
+            Environment = new Godot.Environment
+            {
+                BackgroundMode = Godot.Environment.BGMode.ClearColor,
+                AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                AmbientLightColor = new Color(0.62f, 0.55f, 0.75f),
+                AmbientLightEnergy = 0.7f,
+                TonemapMode = Godot.Environment.ToneMapper.Agx,
+                TonemapExposure = 1.25f,
+                AdjustmentEnabled = true,
+                AdjustmentSaturation = 1.25f,
+            },
+        });
+    }
+
     /// <summary>Paints every part of a figure by the name of its material.</summary>
     public static void Dress(Node node, Color? livery = null)
     {
@@ -142,7 +166,7 @@ public static class Miniature
 
                 if (Paints.ContainsKey(part))
                 {
-                    mesh.SetSurfaceOverrideMaterial(surface, PaintFor(part, part == "Coat" ? livery : null));
+                    mesh.SetSurfaceOverrideMaterial(surface, PaintFor(part, part is "Coat" or "Seat" ? livery : null));
                 }
                 else
                 {
@@ -166,59 +190,61 @@ public static class Miniature
         }
 
         var paint = Paints[part];
-        var colour = livery is { } seat ? paint.Painted.Lerp(seat, 0.8f) : paint.Chosen;
+
+        if (paint.Clear)
+        {
+            return Painted[(part, livery)] = new StandardMaterial3D
+            {
+                AlbedoColor = paint.Colour with { A = 0.34f },
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                Roughness = 0.08f,
+                RimEnabled = true,
+                Rim = 0.9f,
+            };
+        }
+
+        // The seat's colour as cloth: a little deeper than on paper, so its folds can be lit.
+        var colour = livery is { } seat ? seat.Lerp(paint.Colour, 0.12f).Darkened(0.06f) : paint.Colour;
 
         var material = new ShaderMaterial { Shader = PaintedMini };
         material.SetShaderParameter("albedo", colour);
-        material.SetShaderParameter("metallic", paint.Metal);
-        material.SetShaderParameter("roughness", paint.Rough);
+        material.SetShaderParameter("shine", paint.Shine);
+        material.SetShaderParameter("wash", paint.Wash);
         material.SetShaderParameter("emission", colour * paint.Glow);
 
         if (paint.Glow == 0f)
         {
-            var ink = new ShaderMaterial { Shader = InkOutline };
-            ink.SetShaderParameter("thickness", InkThickness);
-            material.NextPass = ink;
+            material.NextPass = Ink;
         }
 
         return Painted[(part, livery)] = material;
     }
 
-    private static readonly Dictionary<Color, Material> Rings = [];
-
     private static readonly Dictionary<Color, Material> Glows = [];
 
-    /// <summary>The ring on the floor round a base: bright enough to find from above.</summary>
-    private static Material GlowFor(Color colour) =>
-        Glows.TryGetValue(colour, out var glow)
-            ? glow
-            : Glows[colour] = new StandardMaterial3D
-            {
-                AlbedoColor = colour,
-                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-                EmissionEnabled = true,
-                Emission = colour,
-                EmissionEnergyMultiplier = 2f,
-            };
+    private static readonly QuadMesh Halo = new() { Size = Vector2.One, Orientation = PlaneMesh.OrientationEnum.Y };
 
-    /// <summary>The top of a base in a player's colour, lit just enough to read in the dark.</summary>
-    private static Material RingFor(Color colour) =>
-        Rings.TryGetValue(colour, out var ring)
-            ? ring
-            : Rings[colour] = new StandardMaterial3D
-            {
-                AlbedoColor = colour,
-                Roughness = 0.5f,
-                EmissionEnabled = true,
-                Emission = colour,
-                EmissionEnergyMultiplier = 0.9f,
-            };
+    /// <summary>The ring on the floor round a base: bright enough to find from above.</summary>
+    private static Material GlowFor(Color colour)
+    {
+        if (Glows.TryGetValue(colour, out var glow))
+        {
+            return glow;
+        }
+
+        var ring = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/seat_ring.gdshader") };
+        ring.SetShaderParameter("tint", colour);
+        return Glows[colour] = ring;
+    }
 
     private static Shader PaintedMini => GD.Load<Shader>("res://resources/shaders/styles/painted_mini.gdshader");
 
-    private static Shader InkOutline => GD.Load<Shader>("res://resources/shaders/styles/ink_outline.gdshader");
+    private static readonly ShaderMaterial Ink = MakeInk();
 
-    private static readonly StandardMaterial3D BaseRim = new() { AlbedoColor = new Color(0.06f, 0.05f, 0.05f), Roughness = 0.35f };
-
-    private static readonly StandardMaterial3D BaseTop = new() { AlbedoColor = new Color(0.42f, 0.33f, 0.24f), Roughness = 1f };
+    private static ShaderMaterial MakeInk()
+    {
+        var ink = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/styles/ink_outline.gdshader") };
+        ink.SetShaderParameter("thickness", InkThickness);
+        return ink;
+    }
 }
