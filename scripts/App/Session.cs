@@ -1,5 +1,6 @@
 using SubTerra.Core.Explorers;
 using SubTerra.Core.Game;
+using SubTerra.Core.Seating;
 
 namespace SubTerra.App;
 
@@ -20,13 +21,7 @@ public static class Session
     /// A game to pick up rather than begin: a save being resumed, or the game already
     /// under way that a player joining late is handed. <c>null</c> for a fresh game.
     /// </summary>
-    public static GameRecord? Resume { get; set; }
-
-    /// <summary>Godot's id for the host. Everyone else gets a random one.</summary>
-    public const long HostPeer = 1;
-
-    /// <summary>A chosen Explorer and the player who runs them.</summary>
-    public sealed record Seat(string SheetId, long Peer);
+    public static GameRecord? Resume { get; private set; }
 
     /// <summary>Which door of the lobby the accueil was opened by — Solo hides the
     /// host/join row entirely and seats the one machine at its own table; Coop shows
@@ -40,96 +35,66 @@ public static class Session
     /// <summary>Set by the accueil right before it opens the lobby.</summary>
     public static LobbyMode RequestedMode { get; set; } = LobbyMode.Solo;
 
-    public static IReadOnlyList<Seat> Party { get; set; } = [];
+    /// <summary>Who sat where when the table opened. From then on the table knows better.</summary>
+    public static IReadOnlyList<Seat> Party { get; private set; } = [];
 
-    public static ulong Seed { get; set; } = 42;
+    public static ulong Seed { get; private set; } = 42;
 
-    public static Difficulty Difficulty { get; set; } = Difficulty.Normal;
+    public static Difficulty Difficulty { get; private set; } = Difficulty.Normal;
 
     /// <summary>Whether there is a network at all. A solo game has none.</summary>
-    public static bool IsOnline { get; set; }
+    public static bool IsOnline { get; private set; }
 
-    public static bool IsHost { get; set; } = true;
-
-    /// <summary>This machine's peer id, or <see cref="HostPeer"/> when playing alone.</summary>
-    public static long LocalPeer { get; set; } = HostPeer;
+    /// <summary>This machine's peer id, or <see cref="Seat.HostPeer"/> when playing alone.</summary>
+    public static long LocalPeer { get; private set; } = Seat.HostPeer;
 
     public static IEnumerable<ExplorerSheet> Sheets =>
         Party.Select(seat => ExplorerRoster.Find(seat.SheetId)).OfType<ExplorerSheet>();
 
-    /// <summary>Whether this machine is the one that plays that Explorer.</summary>
-    public static bool Owns(ExplorerId explorer) =>
-        !IsOnline || SeatOf(explorer)?.Peer == LocalPeer;
-
-    /// <summary>Which player runs that Explorer, or <c>null</c> if the seat is empty.</summary>
-    public static Seat? SeatOf(ExplorerId explorer) =>
-        explorer.Value >= 0 && explorer.Value < Party.Count ? Party[explorer.Value] : null;
-
-    /// <summary>
-    /// A player who drops out leaves their Explorers behind; rather than freeze the
-    /// expedition, the host picks them up.
-    /// </summary>
-    public static void HandOver(long peer)
+    /// <summary>A fresh game on this machine alone, which holds every seat.</summary>
+    public static void Solo(IEnumerable<string> sheets, ulong seed, Difficulty difficulty = Difficulty.Normal)
     {
-        foreach (var (seat, index) in Party.Select((seat, index) => (seat, index)))
-        {
-            if (seat.Peer == peer)
-            {
-                _orphans.Add(index);
-            }
-        }
-
-        Party = [.. Party.Select(seat => seat.Peer == peer ? seat with { Peer = HostPeer } : seat)];
+        Resume = null;
+        Party = [.. sheets.Select(sheet => new Seat(sheet, Seat.HostPeer))];
+        Seed = seed;
+        Difficulty = difficulty;
+        IsOnline = false;
+        LocalPeer = Seat.HostPeer;
     }
 
-    /// <summary>Seats the host only minds for a player who dropped out.</summary>
-    private static readonly HashSet<int> _orphans = [];
-
-    /// <summary>
-    /// A player joining a game under way takes over the seats the host has been
-    /// minding for whoever dropped out — the same player back, most likely, under a new
-    /// peer id. Returns whether there were any to take.
-    /// </summary>
-    public static bool Adopt(long peer)
+    /// <summary>A fresh game over the network, as its host or as one of the others.</summary>
+    public static void Online(IReadOnlyList<Seat> party, ulong seed, Difficulty difficulty, long localPeer)
     {
-        if (_orphans.Count == 0)
-        {
-            return false;
-        }
-
-        Party = [.. Party.Select((seat, index) => _orphans.Contains(index) ? seat with { Peer = peer } : seat)];
-        _orphans.Clear();
-        return true;
+        Resume = null;
+        Party = party;
+        Seed = seed;
+        Difficulty = difficulty;
+        IsOnline = true;
+        LocalPeer = localPeer;
     }
 
-    /// <summary>A fresh table forgets whoever was minded at the last one.</summary>
-    public static void ForgetOrphans() => _orphans.Clear();
-
-    /// <summary>The party on the wire: "guide:1;pretre:34;combattante:1".</summary>
-    public static string Encode(IEnumerable<Seat> party) =>
-        string.Join(';', party.Select(seat => $"{seat.SheetId}:{seat.Peer}"));
-
-    public static IReadOnlyList<Seat> Decode(string? text)
+    /// <summary>A save picked up, alone.</summary>
+    public static void PickUp(GameRecord record)
     {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return [];
-        }
+        Solo(record.Party, record.Seed, record.Difficulty);
+        Resume = record;
+    }
 
-        var party = new List<Seat>();
+    /// <summary>The host's game under way, handed to this machine.</summary>
+    public static void Join(GameRecord record, IReadOnlyList<Seat> party, long localPeer)
+    {
+        Online(party, record.Seed, record.Difficulty, localPeer);
+        Resume = record;
+    }
 
-        foreach (var entry in text.Split(';', StringSplitOptions.RemoveEmptyEntries))
-        {
-            // A seat naming an Explorer that is not in the box is dropped rather than
-            // trusted: this arrives over the network.
-            if (entry.Split(':') is [var sheet, var peer]
-                && ExplorerRoster.Find(sheet) is not null
-                && long.TryParse(peer, out var owner))
-            {
-                party.Add(new Seat(sheet, owner));
-            }
-        }
+    /// <summary>The same party, another temple.</summary>
+    public static void Redeal(ulong seed) => Seed = seed;
 
-        return party;
+    /// <summary>The record to sit down with, once: the next table starts afresh.</summary>
+    public static GameRecord? TakeResume()
+    {
+        var record = Resume;
+        Resume = null;
+        return record;
     }
 }

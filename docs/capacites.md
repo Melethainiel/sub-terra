@@ -1,13 +1,9 @@
-# Des capacités au moteur : ce qu'il reste à câbler
+# Les capacités dans le moteur
 
-Les 10 fiches d'Explorateur sont dans `ExplorerRoster` avec leurs deux capacités
-chacune, telles que transcrites depuis `docs/regles.md` §12 — mais en texte
-seul. `Explorer.Sheet` porte déjà la fiche jusqu'au moteur ; rien n'en lit
-encore le contenu. Ce document relie chaque capacité à ce qu'il faut y ajouter :
-une nouvelle entrée de `GameCommand`, un crochet dans une règle existante, et —
-depuis que les actions communes sont passées en cartes (voir
-`scripts/Presentation/Hud.cs`, `scripts/App/AppRoot.cs`) — la façon de la
-viser sur le plateau.
+Les vingt capacités des dix fiches (`ExplorerRoster`, d'après `docs/regles.md`
+§12) sont jouées. Ce document dit où chacune s'accroche : aux actions communes
+(§1), à un ciblage (§2), ou dans une règle existante (§4). Le §5 décrit les
+mécanismes un par un.
 
 ## 1. Où ça s'accroche : les actions communes
 
@@ -20,7 +16,7 @@ Chacune a déjà sa carte et son `GameCommand` :
 | Révéler | 1 | `Reveal(Direction)` | carte, issue non connectée |
 | Courir | 2 | `Run(IReadOnlyList<Direction>)` | carte, jusqu'à 3 clics enchaînés |
 | Creuser | 2 | `Dig(Cell)` | carte, sa case ou une voisine connectée |
-| Soigner | 1 | `Heal(ExplorerId)` | bouton, cible figée sur soi-même (voir §3) |
+| Soigner | 1 | `Heal(ExplorerId)` | carte, soi ou un Explorateur de sa tuile (voir §3) |
 | Manier un objet | 1 | `PickUpItem` / `DropItem` | bouton, sans cible |
 | Attaquer | 1 | `Attack` | bouton, sans cible |
 | Se dépasser | — | `Overexert` | bouton, sans cible |
@@ -28,47 +24,34 @@ Chacune a déjà sa carte et son `GameCommand` :
 Une capacité qui *répète* une de ces actions (Sprinter, Excaver, Illuminer...)
 n'a besoin d'aucun nouveau ciblage : elle appelle le même crochet une seconde
 fois. Une capacité qui vise ailleurs que la case du joueur ou une voisine —
-la plupart des capacités de Défenseur et d'Appui — a besoin d'un ciblage que
-l'interface ne sait pas encore faire (§2).
+la plupart des capacités de Défenseur et d'Appui — a son propre ciblage (§2).
 
-## 2. Ciblages qu'il faudra ajouter à l'interface
+## 2. Les ciblages
 
-L'armement d'une carte (`AppRoot._armed`) ne sait aujourd'hui pointer que :
-une case voisine et connectée (`Cell.DirectionTo`), ou la case du joueur lui-
-même. Trois nouveaux ciblages reviennent assez pour valoir une brique commune
-plutôt qu'un bricolage par capacité :
+La carte en main (`Hand`) demande au moteur où elle peut pointer et le rend dans
+`Hand.Targets`. Au-delà de la case voisine et connectée, il y en a quatre :
 
 - **Explorateur visible, à N cases ou moins** (Guérir, Ranimer). « Visible »
   au sens §6.4 des règles : ligne droite à travers des cases dégagées, bloquée
-  par les murs et les Éboulis. La brique existe :
-  `GameState.VisibleFrom(case, portée)` rend la case d'origine puis chaque
-  ligne droite, de la plus proche à la plus lointaine ; un mur l'arrête, une
-  brèche de Démolition la laisse passer, et une tuile sous Éboulis n'est ni
-  vue ni traversée. La géométrie seule est dans `TempleBoard.VisibleFrom`.
+  par les murs et les Éboulis. `GameState.VisibleFrom(case, portée)` rend la
+  case d'origine puis chaque ligne droite, de la plus proche à la plus
+  lointaine ; un mur l'arrête, une brèche de Démolition la laisse passer, et une
+  tuile sous Éboulis n'est ni vue ni traversée. La géométrie seule est dans
+  `TempleBoard.VisibleFrom`.
 - **Case visible en ligne droite, à N cases ou moins** (Lunette de visée, Tir
-  de précision). Même brique de ligne de vue que ci-dessus, appliquée à une
-  case plutôt qu'à un Explorateur.
-- **Tuile adjacente et connectée, autre que la sienne** (Grenade, Excaver déjà
-  couvert par Creuser). Presque `Cell.DirectionTo`, sauf qu'il faut exclure sa
-  propre case — un garde-fou d'un cran, pas une nouvelle brique.
-- **N'importe quelle tuile du Temple** (Rechercher, Purifier). Pas de portée :
-  un clic n'importe où sur le plateau déjà posé. Le plus simple des quatre à
-  câbler côté clic ; le plus large à mettre en évidence (`Hints()` devrait
-  éclairer tout le plateau, pas une poignée de cases).
+  de précision). Même ligne de vue, appliquée à une case.
+- **Tuile adjacente et connectée, autre que la sienne** (Grenade).
+- **N'importe quelle tuile du Temple** (Rechercher, Purifier). Pas de portée.
 
-Tant que ces briques n'existent pas, une capacité qui en a besoin n'est pas
-qu'un `GameCommand` à écrire : elle attend son ciblage.
+## 3. Soigner
 
-## 3. Un carré déjà connu : Soigner
-
-`Heal(ExplorerId)` cible « soi ou un Explorateur de sa tuile », mais
-`AppRoot.Command("heal")` fige la cible sur `_game.CurrentExplorer.Id` — il
-n'y a pas encore moyen de soigner quelqu'un d'autre sur sa propre case. Ce
-n'est pas une capacité de personnage, mais **Guérir** et **Ranimer** en sont
-la version à distance : les trois méritent d'être résolues ensemble plutôt que
-Soigner d'un côté et les deux capacités de l'autre.
+`Heal(ExplorerId)` vise soi ou un Explorateur de sa tuile. **Guérir** et
+**Ranimer** en sont la version à distance.
 
 ## 4. Les dix fiches
+
+Ces tableaux sont les notes prises avant d'écrire les capacités : la colonne
+« Accroche » dit ce qui était prévu, le §5 ce qui est en place.
 
 Capacité passive = aucun coût en PA, toujours active, pas de carte : un
 crochet dans le code qui gère déjà la règle qu'elle modifie. Capacité à PA =

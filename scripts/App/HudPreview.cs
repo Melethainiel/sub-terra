@@ -24,8 +24,7 @@ public partial class HudPreview : Node
             game,
             mine: true,
             notice: "Le sac se vide : plus que 14 tuiles avant que le Sanctuaire ne puisse être posé.",
-            armed: null,
-            canArm: _ => true);
+            hand: new Hand(game));
         hud.Say("L'Archéologue a exploré vers le Nord — une tuile Ruines révélée.");
 
         // A few idle frames so every StyleBox and the grain shader have actually

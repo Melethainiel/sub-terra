@@ -1,6 +1,7 @@
 using Godot;
 using SubTerra.Core.Board;
 using SubTerra.Core.Game;
+using SubTerra.Core.Seating;
 
 namespace SubTerra.App;
 
@@ -36,6 +37,8 @@ public partial class NetDriver : Node
 {
     public string Role { get; set; } = "host";
 
+    private static readonly string[] Party = ["guide", "pretre", "combattante"];
+
     private int _printed = -1;
 
     private static readonly GameCommand[] Before =
@@ -55,20 +58,15 @@ public partial class NetDriver : Node
 
         if (Role is "save" or "resume")
         {
-            Session.IsOnline = false;
-            Session.IsHost = true;
-            Session.LocalPeer = Session.HostPeer;
-
             if (Role == "resume")
             {
-                Session.Resume = SaveGame.Read();
-                GD.Print($"RESUME read {Session.Resume?.Commands.Count} commands");
-                Session.Party = [.. Session.Resume!.Party.Select(sheet => new Session.Seat(sheet, Session.HostPeer))];
+                var saved = SaveGame.Read();
+                GD.Print($"RESUME read {saved?.Commands.Count} commands");
+                Session.PickUp(saved!);
             }
             else
             {
-                Session.Party = [new("guide", Session.HostPeer), new("pretre", Session.HostPeer), new("combattante", Session.HostPeer)];
-                Session.Seed = 11;
+                Session.Solo(Party, 11);
             }
 
             GetTree().ChangeSceneToFile("res://scenes/app/Main.tscn");
@@ -89,11 +87,7 @@ public partial class NetDriver : Node
         {
             peer.CreateServer(port, 4);
             Multiplayer.MultiplayerPeer = peer;
-            Session.Party = [new("guide", Session.HostPeer), new("pretre", Session.HostPeer), new("combattante", Session.HostPeer)];
-            Session.Seed = 11;
-            Session.IsOnline = true;
-            Session.IsHost = true;
-            Session.LocalPeer = Session.HostPeer;
+            Session.Online([.. Party.Select(sheet => new Seat(sheet, Seat.HostPeer))], 11, Difficulty.Normal, Seat.HostPeer);
             GetTree().ChangeSceneToFile("res://scenes/app/Main.tscn");
 
             await Wait(2f);

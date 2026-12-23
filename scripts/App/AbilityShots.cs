@@ -27,6 +27,7 @@ public partial class AbilityShots : Node
     public override async void _Ready()
     {
         SaveGame.Enabled = false;
+        AppRoot.OpensInside = false;
 
         // Off the HUD: a tooltip up under the pointer swallows the first Échap.
         GetViewport().PushInput(new InputEventMouseMotion { Position = new Vector2(800f, 450f), GlobalPosition = new Vector2(800f, 450f) }, inLocalCoords: true);
@@ -237,6 +238,43 @@ public partial class AbilityShots : Node
             await Shoot("fin_oubli");
         });
 
+        // A turn handed over in first person, the one ending it standing a tile away:
+        // the die must land in front of whoever's eyes the camera moves to.
+        await Scenario("relais", ["guide", "gredin", "contremaitre"], async () =>
+        {
+            // A tile to the south first: the next one looks that way, and a die thrown
+            // into an unexplored mouth would be lost in the dark.
+            Press(Key.R);
+            await Settle(2);
+            Click(Start.Neighbour(Direction.South));
+            await Settle(4);
+            SettleDecisions();
+            await Settle(30);
+            Press(Key.M);
+            await Settle(2);
+            Click(Start.Neighbour(Direction.West));
+            await Settle(30);
+            Press(Key.V);
+            await Settle(6);
+            Press(Key.Space);
+            await Wait(1.5f);
+
+            // Tip the camera down to where the die lies, whatever the size of the window.
+            var camera = _table.GetNode<Camera3D>("Camera3D");
+            camera.RotationDegrees = camera.RotationDegrees with { X = -32f };
+            await Settle(2);
+
+            // Said in figures too, whatever the mouse has done since.
+            var eyes = camera.Position with { Y = 0f };
+            foreach (var die in _table.GetNode("Choreographer").GetChildren().OfType<Node3D>())
+            {
+                GD.Print($"    dé à {(die.Position with { Y = 0f }).DistanceTo(eyes):0.0} m des yeux");
+            }
+
+            await Shoot("relais_de_fps");
+            Report("tour passé au Gredin");
+        });
+
         GetTree().Quit();
     }
 
@@ -249,9 +287,7 @@ public partial class AbilityShots : Node
         }
 
         GD.Print($"── {name} ──");
-        Session.Party = [.. sheets.Select(sheet => new Session.Seat(sheet, Session.HostPeer))];
-        Session.IsOnline = false;
-        Session.Seed = 7;
+        Session.Solo(sheets, 7);
 
         _table = GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate<AppRoot>();
         AddChild(_table);

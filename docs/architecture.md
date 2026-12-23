@@ -48,16 +48,11 @@ coordonnées sont des `Cell(int Column, int Row)` ; la conversion vers l'espace
 sortent. Une partie se résume à sa graine et à sa liste de commandes, ce qui
 rend le rejeu, la sauvegarde et l'hôte autoritaire identiques par construction.
 
-Sont joués : le tour de joueur et ses points d'action, les huit actions de base,
-les six faces du dé de Péril, les Gardiens et leurs activations, les éboulis, le
-Sanctuaire, l'Artefact, la malédiction, la piste d'Éruption, la coulée de lave
-et les conditions de fin.
-
-Ne sont pas jouées : les vingt **capacités** des Explorateurs, la tuile Journal.
-Les dix fiches existent (`ExplorerRoster`) avec leurs ♥, leur domaine et le texte
-de leurs deux capacités ; on choisit son Explorateur, mais sa capacité ne fait
-encore rien. Chaque capacité porte un identifiant stable pour le jour où on la
-branche.
+Sont joués : le tour de joueur et ses points d'action, les actions de base, les
+vingt **capacités** des Explorateurs (voir `docs/capacites.md`), les six faces du
+dé de Péril, les Gardiens et leurs activations, les éboulis, la tuile Journal, le
+Sanctuaire, l'Artefact, la malédiction, la piste d'Éruption, la coulée de lave et
+les conditions de fin.
 
 Le **Chef d'Expédition** est désigné au début et garde le médaillon toute la
 partie ; chaque manche s'ouvre sur lui. C'est lui qui tranche, et il tranche pour
@@ -109,13 +104,20 @@ pair reconstruit le Temple de son côté. Ne voyage ensuite qu'une ligne de text
 par commande (`CommandCodec`), rejouée à l'identique partout. C'est le
 déterminisme du moteur qui rend ça possible — c'est même sa raison d'être.
 
+Tout ce protocole tient dans `SharedTable` (`SubTerra.Core.Seating`) : le bout de
+table d'une machine, avec sa partie, qui est assis où et ce qu'on dit aux autres.
+Elle ne connaît pas Godot. Elle envoie ses messages par un `ITableLink`, et reçoit
+ceux d'en face par ses méthodes `On…` ; les tests en branchent plusieurs l'une sur
+l'autre sans réseau. Une partie solo est la même table, sans lien. `AppRoot` porte
+les RPC, chacun d'une ligne qui passe le message à la table, et `Net` ceux qui
+doivent trouver un joueur où qu'il soit.
+
 L'hôte reste l'autorité : un client **demande** (`Request`), l'hôte valide avec
 son propre `GameState`, refuse en privé (`Refused`) ou diffuse la commande
 (`Play`). Une **empreinte** de l'état accompagne chaque diffusion ; un pair qui
 n'arrive pas sur le même nombre le dit tout de suite au lieu de dériver en
 silence. Elle est calculée à la main en FNV-1a : `HashCode` tire une graine par
-processus et ne serait jamais d'accord avec la machine d'à côté — la première
-version du réseau s'est fait prendre exactement là.
+processus et ne serait jamais d'accord avec la machine d'à côté.
 
 L'hôte demande à sa box, en UPnP, d'ouvrir le port UDP (`Net.Forward`) et
 donne l'adresse publique à ses amis ; le port est rendu en quittant le jeu. Sans
@@ -127,9 +129,10 @@ commande envoyée à un pair encore en chargement serait perdue — et une comma
 perdue est une divergence.
 
 Qui a le droit de jouer : le siège dont c'est le tour, ou celui du joueur à qui
-un arbitrage est adressé (`PendingDecision.Chooser`). L'UI grise ce qui n'est pas
-à vous pour le confort ; l'hôte le refuse pour la correction. Un joueur qui
-décroche laisse ses Explorateurs à l'hôte plutôt que de bloquer l'expédition.
+un arbitrage est adressé (`PendingDecision.Chooser`, réunis dans
+`SharedTable.Due`). L'UI grise ce qui n'est pas à vous pour le confort ; l'hôte le
+refuse pour la correction. Un joueur qui décroche laisse ses Explorateurs à l'hôte
+plutôt que de bloquer l'expédition.
 
 Une partie tient tout entière dans un `GameRecord` : graine, difficulté, équipe, et
 la liste des commandes réglées. C'est un texte lisible, versionné, que `Replay()`
@@ -142,7 +145,7 @@ joueur qui arrive en retard.
   partie » tant qu'un record se rejoue.
 - **Arriver en cours de partie.** Un joueur qui se connecte à un hôte déjà attablé
   reçoit le record, le rejoue, puis s'assoit. Il reprend les sièges que l'hôte gardait
-  pour un joueur parti (`Session.Adopt`), sinon il regarde. Le message passe par
+  pour un joueur parti (`SharedTable.PeerArrived`), sinon il regarde. Le message passe par
   l'autoload `Net`, présent en `/root/Net` sur chaque machine : un RPC trouve son
   nœud par son chemin, et le nouveau venu est encore dans le lobby quand l'hôte lui
   répond.
@@ -162,9 +165,9 @@ et le client doit malgré tout finir sur la même empreinte. Les rôles `save` e
 Pas encore : un hôte qui part emporte la partie. Les clients rentrent à l'accueil,
 et l'hôte peut la reprendre seul depuis sa sauvegarde.
 
-Les arbitrages sont déjà des commandes (`Decide`) adressées à un joueur nommé
-(`PendingDecision.Chooser`), et non des résolutions automatiques : côté réseau,
-l'hôte n'aura qu'à n'accepter le `Decide` que de ce joueur-là.
+Les arbitrages sont des commandes (`Decide`) adressées à un joueur nommé
+(`PendingDecision.Chooser`), et non des résolutions automatiques : l'hôte n'accepte
+le `Decide` que de ce joueur-là.
 
 ## Le lobby
 
@@ -180,14 +183,17 @@ qui est le minimum du livret. L'ordre de la liste est l'ordre du tour, et le
 premier porte le médaillon.
 
 `Session` est ce que le lobby transmet à la table : l'expédition (fiche + joueur
-par siège), la graine, la difficulté, et de quel côté du fil on se trouve.
+par siège, `Seat`), la graine, la difficulté, de quel côté du fil on se trouve, et
+le `GameRecord` à reprendre s'il y en a un. On la remplit d'un geste : `Solo`,
+`Online`, `PickUp` (une sauvegarde) ou `Join` (la partie que tend l'hôte). Une
+fois la table ouverte, c'est `SharedTable` qui dit qui est assis où.
 
 ## L'écran
 
-`AppRoot` détient l'unique `GameState` et redessine tout après chaque commande :
-`BoardView` pour les tuiles, `TokenView` pour les meeples, les Gardiens et les
-objets, `HighlightView` pour ce qu'un clic ferait, `Hud` pour l'expédition, les
-boutons d'action et les arbitrages. Les événements d'une commande sont
+`AppRoot` détient la `SharedTable` de la machine et redessine tout après chaque
+commande : `BoardView` pour les tuiles, `TokenView` pour les meeples, les Gardiens
+et les objets, `HighlightView` pour ce qu'un clic ferait, `Hud` pour l'expédition,
+les boutons d'action et les arbitrages. Les événements d'une commande sont
 **rejoués** par `Choreographer` : un meeple marche case après case, une tuile
 tombe à sa place, un Gardien sort du sol, avance ou s'enfonce, un Explorateur
 s'effondre, les cœurs perdus ou regagnés s'envolent. Il n'anime que vers ce
@@ -196,6 +202,16 @@ pièce à sa place ; il signale au HUD le moment où tombe chaque dé et celui d
 la fin de partie. Le journal écrit une ligne par commande — qui a fait quoi,
 et ce qui en est sorti. `F1` ouvre un aide-mémoire des règles, et la plaque
 Volcan suit la piste d'Éruption et la malédiction.
+
+La carte en main est tenue par `Hand` (`SubTerra.Core.Game`), une par partie :
+laquelle est armée, si elle est jouable, les cases qu'elle vise (`Targets`) et ce
+qu'un clic en fait. Elle ne change jamais la partie : une carte (`Card`) pressée
+ou une case cliquée lui rend un `HandResult`, une commande à envoyer ou une ligne
+à dire. `AppRoot` vérifie que c'est à soi de jouer avant de la solliciter, répond
+lui-même aux arbitrages, et redessine **avant** d'envoyer la commande : un
+redessin après elle couperait sa lecture. `Hand.CatchUp` suit la partie à chaque
+redessin : il met en main la carte qu'une capacité vient d'offrir, et repose celle
+qui ne sert plus.
 
 Deux bancs d'essai jouent la vraie interface sans joueur : `_table_shots.tscn`
 et `_ability_shots.tscn`, qui imprime le journal et l'état après chaque étape. `BoardView` passe à chaque tuile
@@ -211,6 +227,21 @@ c'est ce qu'il vise qu'un clic joue. Le regard se recentre sur la direction du
 dernier pas quand la caméra change d'Explorateur, et la souris est rendue dès
 qu'un arbitrage réclame un bouton du HUD.
 
+Les deux tiennent dans `TableView` (`scripts/Presentation`), qui reçoit la caméra
+et le soleil de `Main.tscn`. Il ne connaît aucune règle : `AppRoot` lui dit qui
+suivre, où il se tient et quelles cases couvre le temple (`Frame`, qui rend la
+case visée), de quel côté un Explorateur se tourne (`Faced`), et si le regard est
+libre (`MayLook`). Il répond où un clic tombe (`CellAt`) et où lancer les dés
+(`Throw`), et annonce un changement de visée (`Aimed`). Ses verbes — `Look`,
+`Zoom`, `Pan`, `AimAt` — ne supposent pas de souris : `Handle` y traduit la
+souris et le clavier. `AppRoot` reste le seul à lire les entrées et lui passe à
+son tour, après le menu, `V`, `F1` et `Échap`.
+
+`AppRoot` place la caméra avant de lancer la lecture d'une commande : les dés
+tombent devant les yeux de qui prend la main. À la reprise d'une partie, il
+retrouve où chacun regarde en rejouant les commandes du record sur un
+`GameState` à part.
+
 Vu du dessus, le temple serait un couvercle de roche : chaque
 grotte est donc en deux morceaux, `Walls` et `Vault`, et `BoardView.ShowVaults`
 retire les voûtes pour qu'on regarde dans les galeries comme dans un plan. En vue FPS le toit revient. Et l'Explorateur dont on emprunte les yeux ne dessine plus son
@@ -218,10 +249,10 @@ meeple, ni ceux qui partagent sa case : 1,70 m de capsule à cinquante centimèt
 de l'objectif ne laissaient rien voir d'autre.
 
 Le survol allume les cases : vert on avance, ambre on pose une tuile, gris on
-creuse, rouge c'est une réponse attendue. `HighlightView` ne connaît aucune règle
-— il demande au moteur (`Steps()`, `Exits()`, `DigTargets()`) et peint la réponse.
-Ces requêtes sont un confort, jamais une autorité : toute commande est revalidée
-à l'entrée.
+creuse, rouge c'est une réponse attendue. `HighlightView` ne connaît aucune règle :
+il peint ce que vise la carte en main (`Hand.Targets`), ou les réponses à
+l'arbitrage en cours. C'est un confort, jamais une autorité : toute commande est
+revalidée à l'entrée.
 
 Ce qu'on peut voir ne se choisit pas dans une liste : c'est **posé à l'essai sur le
 plateau**, et on en fait le tour — molette, `R`, ou en survolant une ligne du
@@ -244,10 +275,9 @@ chaque ligne de la couleur de son meeple. Quand une question tombe, le panneau
 d'arbitrage s'ouvre, les actions se grisent, et les cases concernées s'allument :
 on répond au bouton ou directement sur le plateau.
 
-Un clic se traduit en commande selon ce qu'il désigne : une tuile posée et
-voisine, on avance ; du vide au-delà d'une issue, on explore. Maj+clic révèle
-sans entrer, Ctrl+clic creuse. Les actions qui ne visent rien d'autre que sa
-propre tuile sont au clavier.
+Jouer se fait en deux temps : on prend une carte, au bouton ou au clavier, puis on
+clique la case visée. Une carte qui ne vise rien est jouée aussitôt. `Échap` ou le
+clic droit reposent la carte en main.
 
 Le clic ne passe par aucun collisionneur : on projette le rayon de la caméra sur
 le plan de la table et on arrondit. Le plateau est une grille, pas une scène à

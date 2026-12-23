@@ -1,5 +1,6 @@
 using Godot;
 using SubTerra.Core.Board;
+using SubTerra.Core.Game;
 using SubTerra.Core.Setup;
 using SubTerra.Presentation;
 
@@ -20,14 +21,9 @@ public partial class TableShots : Node
     public override async void _Ready()
     {
         SaveGame.Enabled = false;
+        AppRoot.OpensInside = false;
 
-        Session.Party = [
-            new Session.Seat("guerisseuse", Session.HostPeer),
-            new Session.Seat("pretre", Session.HostPeer),
-            new Session.Seat("guide", Session.HostPeer),
-        ];
-        Session.IsOnline = false;
-        Session.Seed = 7;
+        Session.Solo(["guerisseuse", "pretre", "guide"], 7);
 
         // Not ChangeSceneToFile: that frees this node, and every await below
         // with it. The table hangs under the driver instead.
@@ -128,7 +124,41 @@ public partial class TableShots : Node
         }
 
         GD.Print($"mode souris final : {Input.MouseMode}");
+        table.QueueFree();
+        await Settle(2);
+
+        await OpenInside();
         GetTree().Quit();
+    }
+
+    /// <summary>
+    /// A table that opens straight in first person, as the setting asks: the crosshair
+    /// and its legend must be there from the start. Then the same game picked up after
+    /// a step west: the look must still be turned that way.
+    /// </summary>
+    private async System.Threading.Tasks.Task OpenInside()
+    {
+        AppRoot.OpensInside = true;
+        Session.Solo(["guerisseuse", "pretre", "guide"], 7);
+
+        var table = GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate<AppRoot>();
+        AddChild(table);
+        await Settle(20);
+        await Shoot("fps_depart");
+
+        table.Submit(new Move(Direction.West));
+        await Settle(40);
+        var record = table.Record;
+        GD.Print($"regard après le pas : {table.GetNode<Camera3D>("Camera3D").RotationDegrees.Y:0}°");
+        table.QueueFree();
+        await Settle(2);
+
+        Session.PickUp(record);
+        table = GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate<AppRoot>();
+        AddChild(table);
+        await Settle(20);
+        GD.Print($"regard à la reprise : {table.GetNode<Camera3D>("Camera3D").RotationDegrees.Y:0}°");
+        await Shoot("fps_reprise");
     }
 
     /// <summary>What the HUD is asking the table, if anything.</summary>

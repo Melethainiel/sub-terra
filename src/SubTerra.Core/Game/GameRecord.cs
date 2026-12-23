@@ -12,13 +12,21 @@ namespace SubTerra.Core.Game;
 /// <remarks>
 /// Text, like <see cref="CommandCodec"/>, so a save can be read and a desync studied
 /// by eye. A version line heads it; a record from another version is refused rather
-/// than replayed into a game it no longer describes.
+/// than replayed into a game it no longer describes, unless the rules that changed
+/// since cannot touch it.
 /// </remarks>
 public sealed record GameRecord(ulong Seed, Difficulty Difficulty, IReadOnlyList<string> Party, IReadOnlyList<string> Commands)
 {
     /// <summary>Bumped whenever the rules change what a command does: an old record
     /// would replay into a different game.</summary>
-    public const int Version = 1;
+    public const int Version = 2;
+
+    /// <summary>
+    /// Version 1 differs in how Courir unrolls, and in what follows the end of a game,
+    /// where no command is accepted. Its records without a Courir therefore play the
+    /// same commands to the same outcome, and are still read.
+    /// </summary>
+    private const int FirstVersion = 1;
 
     private const string Header = "subterra-record";
 
@@ -64,7 +72,10 @@ public sealed record GameRecord(ulong Seed, Difficulty Difficulty, IReadOnlyList
         $"party {string.Join(',', Party)}",
     }.Concat(Commands)) + "\n";
 
-    /// <summary>Reads a record back, or <c>null</c> if it is not one of this version.</summary>
+    /// <summary>
+    /// Reads a record back, or <c>null</c> if it is not one this version can replay: a
+    /// version 2 record, or a version 1 record with no Courir in it.
+    /// </summary>
     public static GameRecord? Decode(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -75,7 +86,7 @@ public sealed record GameRecord(ulong Seed, Difficulty Difficulty, IReadOnlyList
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
         if (lines.Length < 4
-            || lines[0] != $"{Header} {Version}"
+            || (lines[0] != $"{Header} {Version}" && lines[0] != $"{Header} {FirstVersion}")
             || !lines[1].StartsWith("seed ", StringComparison.Ordinal)
             || !ulong.TryParse(lines[1][5..], NumberStyles.None, CultureInfo.InvariantCulture, out var seed)
             || !lines[2].StartsWith("difficulty ", StringComparison.Ordinal)
@@ -89,9 +100,14 @@ public sealed record GameRecord(ulong Seed, Difficulty Difficulty, IReadOnlyList
         var party = lines[3][6..].Split(',', StringSplitOptions.RemoveEmptyEntries);
         var commands = lines[4..];
 
+        var read = commands.Select(CommandCodec.Decode).ToList();
+
         // Every command must at least read as one; whether it plays is Replay's to say.
-        return commands.All(line => CommandCodec.Decode(line) is not null)
-            ? new GameRecord(seed, difficulty, party, commands)
-            : null;
+        if (read.Contains(null) || (lines[0] == $"{Header} {FirstVersion}" && read.Any(command => command is Run)))
+        {
+            return null;
+        }
+
+        return new GameRecord(seed, difficulty, party, commands);
     }
 }

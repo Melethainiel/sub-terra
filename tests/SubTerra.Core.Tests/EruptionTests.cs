@@ -98,4 +98,43 @@ public class EruptionTests
         Assert.Equal(Outcome.ForgottenForever, game.Outcome);
         Assert.True(game.IsOver);
     }
+
+    [Fact]
+    public void ALostEruptionIsTheLastThingThatHappens()
+    {
+        // Two explorers share a guardian's tile, and the mountain opens on the second
+        // one's turn: the round would end there, with the guardian asking whom to strike.
+        for (ulong seed = 1; seed < 2_000; seed++)
+        {
+            var game = new GameState(
+                Enumerable.Range(0, 2).Select(index =>
+                    new Explorer(new ExplorerId(index), $"E{index}", 400, TempleSetup.EntranceCrossing)),
+                TempleSetup.CreateBoard(),
+                new TileBag([new TileDefinition("Guardian", TileKind.Guardian, TileShape.Crossroads)]),
+                new Rng(seed),
+                Difficulty.Expert);
+            game.Play(new Reveal(Direction.South));
+
+            while (!game.IsOver)
+            {
+                var tie = game.CurrentExplorer.Id == new ExplorerId(1)
+                    && game.Guardians.Any(cell => game.ExplorersOn(cell).Count() == 2);
+                var result = game.Execute(new EndTurn());
+
+                while (!game.IsOver && game.Pending is not null)
+                {
+                    result = game.Execute(new Decide(0));
+                }
+
+                if (tie && result.Events.Any(e => e is VolcanoErupted))
+                {
+                    Assert.Equal(new GameEnded(Outcome.ForgottenForever), result.Events[^1]);
+                    Assert.Null(game.Pending);
+                    return;
+                }
+            }
+        }
+
+        Assert.Fail("Aucune graine ne convient.");
+    }
 }

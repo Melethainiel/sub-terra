@@ -13,9 +13,9 @@ namespace SubTerra.Presentation;
 /// </summary>
 public partial class Hud : CanvasLayer
 {
-    /// <summary>A card was pressed. The name is the one the keyboard uses too.</summary>
+    /// <summary>A card was pressed, the same one a key would name.</summary>
     [Signal]
-    public delegate void ActionRequestedEventHandler(string action);
+    public delegate void ActionRequestedEventHandler(Card card);
 
     /// <summary>An arbitration was settled: which option was taken.</summary>
     [Signal]
@@ -26,10 +26,9 @@ public partial class Hud : CanvasLayer
     public delegate void OptionPreviewedEventHandler(int option);
 
     /// <summary>
-    /// Every action, in the order they are held. <c>Targeted</c> ones point somewhere on the
-    /// board: pressing the card only arms it — <see cref="SubTerra.App.AppRoot"/> then waits
-    /// for a cell to be clicked. The rest need no target beyond the explorer's own tile. The
-    /// data lives in <see cref="ActionCards"/>, shared with the Réglages screen.
+    /// Every action, in the order they are held. Some point somewhere on the board and
+    /// are only armed by a press, see <see cref="Hand"/>. The data lives in
+    /// <see cref="ActionCards"/>, shared with the Réglages screen.
     /// </summary>
     private static readonly IReadOnlyList<ActionCardInfo> Cards = ActionCards.All;
 
@@ -60,14 +59,6 @@ public partial class Hud : CanvasLayer
     /// <summary>Ordonner points twice: at who moves, then at where.</summary>
     private const string OrderLegend =
         "Clique l'Explorateur à qui donner l'ordre, puis la case où l'envoyer   ·   Échap ou clic droit : annuler";
-
-    /// <summary>The ability behind an armed ability column, for whoever's turn it is.</summary>
-    private static string? ArmedAbility(GameState game, string armed) => (armed, game.CurrentExplorer.Sheet) switch
-    {
-        ("ability1", { } sheet) => sheet.First.Id,
-        ("ability2", { } sheet) => sheet.Second.Id,
-        _ => null,
-    };
 
     /// <summary>A heal, plain or at a distance, points at the one it mends.</summary>
     private const string AllyLegend =
@@ -105,13 +96,13 @@ public partial class Hud : CanvasLayer
     private VBoxContainer _options = null!;
     private Control _crosshair = null!;
 
-    /// <summary>Every action's card, by its name, so <see cref="Show"/> can redraw its state
-    /// without dealing the hand again.</summary>
-    private readonly Dictionary<string, ActionCard> _actionCards = [];
+    /// <summary>Every action's card, so <see cref="Show"/> can redraw its state without
+    /// dealing the hand again.</summary>
+    private readonly Dictionary<Card, ActionCard> _actionCards = [];
 
-    /// <summary>The two ability cards at the end of the hand, keyed <c>ability1</c> and
-    /// <c>ability2</c>; they belong to whoever's turn it is.</summary>
-    private readonly Dictionary<string, ActionCard> _abilityCards = [];
+    /// <summary>The two ability cards at the end of the hand; they belong to whoever's
+    /// turn it is.</summary>
+    private readonly Dictionary<Card, ActionCard> _abilityCards = [];
 
     private HBoxContainer _abilityRow = null!;
 
@@ -265,9 +256,9 @@ public partial class Hud : CanvasLayer
 
         foreach (var entry in Cards)
         {
-            var id = entry.Action;
+            var id = entry.Card;
             var card = ActionCard.Make(entry.Name, entry.Icon, entry.Cost, entry.Key, entry.Accent);
-            card.Pressed += () => EmitSignal(SignalName.ActionRequested, id);
+            card.Pressed += () => EmitSignal(SignalName.ActionRequested, Variant.From(id));
             hand.AddChild(card);
             _actionCards[id] = card;
         }
@@ -289,17 +280,12 @@ public partial class Hud : CanvasLayer
     /// Whether the seat that is due to act belongs to this machine. On a networked
     /// table the others' turns are watched, not played.
     /// </param>
-    /// <param name="armed">
-    /// The targeted card currently waiting on a cell, or <c>null</c> when none is —
-    /// stays pressed down on the table and swaps the hint line to say what a click
-    /// on the board would now do.
+    /// <param name="hand">
+    /// The card in hand: the one armed stays pressed down on the table and swaps the
+    /// hint line to say what a click on the board would now do, and a card with nothing
+    /// to point at is greyed — for comfort, the engine decides once a command is sent.
     /// </param>
-    /// <param name="canArm">
-    /// Whether a targeted card has anything to point at right now. Purely for
-    /// comfort — greying out "Creuser" with no Éboulis in reach — the engine is the
-    /// one that actually decides what a command does once it is sent.
-    /// </param>
-    public void Show(GameState game, bool mine, string notice, string? armed, Func<string, bool> canArm)
+    public void Show(GameState game, bool mine, string notice, Hand hand)
     {
         _noticeLabel.Text = notice;
         _noticeRibbon.Visible = notice.Length > 0;
@@ -325,9 +311,9 @@ public partial class Hud : CanvasLayer
 
         foreach (var entry in Cards)
         {
-            var card = _actionCards[entry.Action];
-            card.Playable = !frozen && (!entry.Targeted || canArm(entry.Action));
-            card.Armed = entry.Targeted && entry.Action == armed;
+            var card = _actionCards[entry.Card];
+            card.Playable = !frozen && hand.IsPlayable(entry.Card);
+            card.Armed = hand.Armed == entry.Card;
         }
 
         var shown = $"{game.CurrentExplorer.Id}:{UsesLeft(game, 0)}:{UsesLeft(game, 1)}";
@@ -338,22 +324,24 @@ public partial class Hud : CanvasLayer
             DealAbilities(game);
         }
 
-        foreach (var (action, card) in _abilityCards)
+        foreach (var (column, card) in _abilityCards)
         {
-            card.Playable = !frozen && canArm(action);
-            card.Armed = action == armed;
+            card.Playable = !frozen && hand.IsPlayable(column);
+            card.Armed = hand.Armed == column;
         }
 
-        _hintBar.Text = (game.IsOver, game.Pending, mine, armed) switch
+        var aimed = hand.Armed is { } held ? hand.AbilityIn(held)?.Id : null;
+
+        _hintBar.Text = (game.IsOver, game.Pending, mine, hand.Armed) switch
         {
             (true, _, _, _) => "La partie est terminée.   ·   V : vue FPS ↔ vue du dessus",
             (_, { Kind: DecisionKind.TileOrientation }, true, _) => TurningLegend,
             (_, { Kind: DecisionKind.GuardianAwakening }, true, _) => StirringLegend,
-            (_, null, true, "dig") => DigLegend,
-            (_, null, true, "run") => RunLegend,
-            (_, null, true, "ability1" or "ability2") when ArmedAbility(game, armed!) == AbilityIds.Ordonner => OrderLegend,
-            (_, null, true, "heal") => AllyLegend,
-            (_, null, true, "ability1" or "ability2") when ArmedAbility(game, armed!) == AbilityIds.Guerir => AllyLegend,
+            (_, null, true, Card.Dig) => DigLegend,
+            (_, null, true, Card.Run) => RunLegend,
+            (_, null, true, _) when aimed == AbilityIds.Ordonner => OrderLegend,
+            (_, null, true, Card.Heal) => AllyLegend,
+            (_, null, true, _) when aimed == AbilityIds.Guerir => AllyLegend,
             (_, null, true, not null) => TargetLegend,
             _ => _aiming ? FpsLegend : MouseLegend,
         };
@@ -385,7 +373,7 @@ public partial class Hud : CanvasLayer
 
         foreach (var (index, ability) in new[] { sheet.First, sheet.Second }.Select((ability, index) => (index, ability)))
         {
-            var action = $"ability{index + 1}";
+            var column = index == 0 ? Card.FirstAbility : Card.SecondAbility;
             var card = ActionCard.Make(
                 ability.Name,
                 ability.IsPassive ? "passive" : "ability",
@@ -395,9 +383,9 @@ public partial class Hud : CanvasLayer
                 (index + 1).ToString(),
                 Palette.For(sheet.Domain));
             card.TooltipText = ability.Text;
-            card.Pressed += () => EmitSignal(SignalName.ActionRequested, action);
+            card.Pressed += () => EmitSignal(SignalName.ActionRequested, Variant.From(column));
             _abilityRow.AddChild(card);
-            _abilityCards[action] = card;
+            _abilityCards[column] = card;
         }
     }
 

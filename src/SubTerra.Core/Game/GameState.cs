@@ -41,6 +41,15 @@ public sealed class GameState
     /// <summary>Three keys laid in the sanctuary hall free the Artefact.</summary>
     public const int KeysToUnlock = 3;
 
+    /// <summary>What the common actions cost, in action points.</summary>
+    private const int MoveCost = 1;
+
+    private const int RevealCost = 1;
+
+    private const int RunCost = 2;
+
+    private const int DigCost = 2;
+
     private readonly List<Explorer> _explorers;
     private readonly Dictionary<Cell, List<ItemKind>> _items = [];
     private readonly List<Cell> _guardians = [];
@@ -63,8 +72,8 @@ public sealed class GameState
     /// </summary>
     private IEnumerator<GameEvent>? _script;
 
-    /// <summary>The option the last <see cref="Decide"/> took, read straight after <see cref="Ask"/>.</summary>
-    private int _answer;
+    /// <summary>Where <see cref="Decide"/> writes what it took: the answer to <see cref="Pending"/>.</summary>
+    private Answer? _awaited;
 
     public GameState(
         IEnumerable<Explorer> explorers,
@@ -287,21 +296,15 @@ public sealed class GameState
     /// <summary>The unconnected sides of the current explorer's tile: where one could be laid.</summary>
     public IEnumerable<Direction> Exits()
     {
-        if (Bag.IsEmpty || Board.TileAt(CurrentExplorer.Cell) is not { } tile)
+        if (Bag.IsEmpty)
         {
-            yield break;
+            return [];
         }
 
-        foreach (var direction in DirectionExtensions.All)
-        {
-            var target = CurrentExplorer.Cell.Neighbour(direction);
+        var open = Board.OpenExits().ToHashSet();
+        var here = CurrentExplorer.Cell;
 
-            if ((tile.IsOpen(direction) || Board.IsDemolished(CurrentExplorer.Cell, target))
-                && !Board.IsOccupied(target) && Board.Bounds.Contains(target))
-            {
-                yield return direction;
-            }
-        }
+        return DirectionExtensions.All.Where(direction => open.Contains(new TempleExit(here, direction)));
     }
 
     /// <summary>
@@ -329,6 +332,24 @@ public sealed class GameState
         Board.ConnectedNeighbours(CurrentExplorer.Cell)
             .Append(CurrentExplorer.Cell)
             .Where(_rubble.Contains);
+
+    // Where each common action could point for the current explorer: empty as soon as
+    // Execute would refuse it whatever the cell, for lack of points or of legs.
+
+    internal IEnumerable<Cell> MoveTargets() =>
+        MoveRejection() is null ? Steps().Select(CurrentExplorer.Cell.Neighbour) : [];
+
+    internal IEnumerable<Cell> RevealTargets() =>
+        RevealRejection() is null ? Exits().Select(CurrentExplorer.Cell.Neighbour) : [];
+
+    /// <summary>Revealing, but never out of a grant: playing Explorer lets it go.</summary>
+    internal IEnumerable<Cell> ExploreTargets() => ActionPoints >= RevealCost ? RevealTargets() : [];
+
+    /// <summary>The first step of a route.</summary>
+    internal IEnumerable<Cell> RunTargets() =>
+        RequireActive() is null && ActionPoints >= RunCost ? Steps().Select(CurrentExplorer.Cell.Neighbour) : [];
+
+    internal IEnumerable<Cell> RubbleTargets() => DigRejection() is null ? DigTargets() : [];
 
     public CommandResult Execute(GameCommand command)
     {
@@ -387,7 +408,7 @@ public sealed class GameState
         }
 
         Pending = null;
-        _answer = decide.Option;
+        _awaited!.Option = decide.Option;
 
         var events = new List<GameEvent> { new DecisionMade(decision, decide.Option) };
         events.AddRange(Pump());
@@ -397,7 +418,8 @@ public sealed class GameState
 
     /// <summary>
     /// Unrolls the consequences of a command until they are spent — or until one of
-    /// them needs an answer, which leaves the script standing exactly where it is.
+    /// them needs an answer, which leaves the script standing exactly where it is. The
+    /// end of the game drops whatever was still to come.
     /// </summary>
     private List<GameEvent> Pump()
     {
@@ -413,6 +435,12 @@ public sealed class GameState
 
             events.Add(script.Current);
 
+            // Whoever sets the outcome announces it at once, so GameEnded is the last event.
+            if (IsOver)
+            {
+                _script = null;
+            }
+
             if (Pending is not null)
             {
                 break;
@@ -422,28 +450,41 @@ public sealed class GameState
         return events;
     }
 
+    /// <summary>What a tie was settled with, for a script to read once it has been asked.</summary>
+    private sealed class Answer
+    {
+        private int? _option;
+
+        public int Option
+        {
+            get => _option ?? throw new InvalidOperationException("This question has not been answered.");
+            set => _option = value;
+        }
+    }
+
     /// <summary>
-    /// Puts a tie to whoever the rules say owns it and suspends until they answer; the
-    /// caller reads <see cref="_answer"/> as soon as this is done. One option is no
-    /// choice at all and settles itself, so the temple never asks a rhetorical question.
+    /// Puts a tie to whoever the rules say owns it and suspends until they answer, in
+    /// <paramref name="answer"/>. One option is no choice at all and settles itself, so
+    /// the temple never asks a rhetorical question.
     /// </summary>
     private IEnumerable<GameEvent> Ask(
+        Answer answer,
         DecisionKind kind,
         string prompt,
         ExplorerId chooser,
         IReadOnlyList<DecisionOption> options)
     {
-        _answer = 0;
-
         if (options.Count < 2)
         {
+            answer.Option = 0;
             yield break;
         }
 
+        _awaited = answer;
         Pending = new PendingDecision(kind, prompt, chooser, options);
         yield return new DecisionRequired(Pending);
 
-        // Execution picks up here once Decide has filled in _answer.
+        // Execution picks up here once Decide has filled in the answer.
     }
 
     /// <summary>
@@ -476,16 +517,21 @@ public sealed class GameState
         _ => Script.Refuse($"Commande inconnue : {command.GetType().Name}."),
     };
 
-    private Script ExecuteMove(Move move)
+    private string? MoveRejection()
     {
         if (!CurrentExplorer.IsPlaying)
         {
-            return Script.Refuse("Cet Explorateur a quitté le Temple.");
+            return "Cet Explorateur a quitté le Temple.";
         }
 
-        if (CannotPay(GrantedAction.Move, 1))
+        return CannotPay(GrantedAction.Move, MoveCost) ? "Plus de point d'action." : null;
+    }
+
+    private Script ExecuteMove(Move move)
+    {
+        if (MoveRejection() is { } refusal)
         {
-            return Script.Refuse("Plus de point d'action.");
+            return Script.Refuse(refusal);
         }
 
         if (StepRejection(CurrentExplorer, CurrentExplorer.Cell, move.Direction) is { } rejection)
@@ -493,7 +539,7 @@ public sealed class GameState
             return Script.Refuse(rejection);
         }
 
-        Pay(GrantedAction.Move, 1);
+        Pay(GrantedAction.Move, MoveCost);
         return Script.Of(Step(CurrentExplorer, move.Direction));
     }
 
@@ -509,7 +555,7 @@ public sealed class GameState
             return Script.Refuse("Courir couvre une à trois tuiles.");
         }
 
-        if (ActionPoints < 2)
+        if (ActionPoints < RunCost)
         {
             return Script.Refuse("Courir coûte deux points d'action.");
         }
@@ -528,21 +574,28 @@ public sealed class GameState
             cell = cell.Neighbour(direction);
         }
 
-        ActionPoints -= 2;
-        var events = new List<GameEvent>();
+        ActionPoints -= RunCost;
+        return Script.Of(RunScript(CurrentExplorer, run.Steps));
+    }
 
-        foreach (var direction in run.Steps)
+    /// <summary>
+    /// One Se déplacer after another, each settled before the next is taken. The run
+    /// ends early once the runner is on the floor or out of the Temple.
+    /// </summary>
+    private IEnumerable<GameEvent> RunScript(Explorer runner, IReadOnlyList<Direction> steps)
+    {
+        foreach (var direction in steps)
         {
-            events.AddRange(Step(CurrentExplorer, direction));
-
-            // Whatever they ran into may have put them on the floor.
-            if (CurrentExplorer.IsDown)
+            foreach (var consequence in Step(runner, direction))
             {
-                break;
+                yield return consequence;
+            }
+
+            if (runner.IsDown || !runner.IsPlaying)
+            {
+                yield break;
             }
         }
-
-        return Script.Of(events);
     }
 
     /// <summary>Why this step is not allowed, or <c>null</c> if it is.</summary>
@@ -670,24 +723,30 @@ public sealed class GameState
         }
     }
 
-    private Script ExecuteReveal(Reveal reveal)
+    /// <summary>Why nothing at all can be revealed, or <c>null</c> if it could.</summary>
+    private string? RevealRejection()
     {
         if (RequireActive() is { } down)
         {
-            return Script.Refuse(down);
+            return down;
         }
 
-        if (CannotPay(GrantedAction.Reveal, 1))
+        if (CannotPay(GrantedAction.Reveal, RevealCost))
         {
-            return Script.Refuse("Plus de point d'action.");
+            return "Plus de point d'action.";
+        }
+
+        return Bag.IsEmpty ? "Le sac de tuiles est vide." : null;
+    }
+
+    private Script ExecuteReveal(Reveal reveal)
+    {
+        if (RevealRejection() is { } refusal)
+        {
+            return Script.Refuse(refusal);
         }
 
         var explorer = CurrentExplorer;
-
-        if (Bag.IsEmpty)
-        {
-            return Script.Refuse("Le sac de tuiles est vide.");
-        }
 
         var exit = new TempleExit(explorer.Cell, reveal.Direction);
 
@@ -699,7 +758,7 @@ public sealed class GameState
             return Script.Refuse($"Aucune issue à dégager en {exit.From} vers {reveal.Direction.Name()}.");
         }
 
-        Pay(GrantedAction.Reveal, 1);
+        Pay(GrantedAction.Reveal, RevealCost);
 
         return Script.Of(DrawAndLay(exit));
     }
@@ -716,7 +775,10 @@ public sealed class GameState
         {
             TileDefinition[] pair = [drawn, Bag.Draw(Rng)];
 
+            var kept = new Answer();
+
             foreach (var asking in Ask(
+                kept,
                 DecisionKind.TileChoice,
                 $"Érudite : quelle tuile poser en {exit.Target} ? L'autre retourne au sac.",
                 CurrentExplorer.Id,
@@ -728,8 +790,8 @@ public sealed class GameState
                 yield return asking;
             }
 
-            drawn = pair[_answer];
-            var putBack = pair[1 - _answer];
+            drawn = pair[kept.Option];
+            var putBack = pair[1 - kept.Option];
             Bag.Return(putBack);
 
             yield return new AbilityUsed(CurrentExplorer.Id, AbilityIds.Erudite);
@@ -751,7 +813,10 @@ public sealed class GameState
         var cell = exit.Target;
         var orientations = Orientations(exit, drawn);
 
+        var turned = new Answer();
+
         foreach (var asking in Ask(
+            turned,
             DecisionKind.TileOrientation,
             $"La tuile sort du sac : dans quel sens la poser en {cell} ?",
             CurrentExplorer.Id,
@@ -760,7 +825,7 @@ public sealed class GameState
             yield return asking;
         }
 
-        var laid = orientations[_answer];
+        var laid = orientations[turned.Option];
 
         Board.Place(cell, laid, exit.From);
         yield return new TileRevealed(cell, drawn, laid.Rotation);
@@ -963,7 +1028,10 @@ public sealed class GameState
 
         while (CurrentExplorer is { IsPlaying: true, IsDown: false } adventurer && Has(adventurer, AbilityIds.Aventuriere))
         {
+            var reroll = new Answer();
+
             foreach (var asking in Ask(
+                reroll,
                 DecisionKind.Reroll,
                 $"{shown(die.Value)} Relancer pour 1 ♥ ?",
                 adventurer.Id,
@@ -972,7 +1040,7 @@ public sealed class GameState
                 yield return asking;
             }
 
-            if (_answer == 0)
+            if (reroll.Option == 0)
             {
                 yield break;
             }
@@ -1606,16 +1674,21 @@ public sealed class GameState
         }
     }
 
-    private Script ExecuteDig(Dig dig)
+    private string? DigRejection()
     {
         if (RequireActive() is { } down)
         {
-            return Script.Refuse(down);
+            return down;
         }
 
-        if (CannotPay(GrantedAction.Dig, 2))
+        return CannotPay(GrantedAction.Dig, DigCost) ? "Creuser coûte deux points d'action." : null;
+    }
+
+    private Script ExecuteDig(Dig dig)
+    {
+        if (DigRejection() is { } refusal)
         {
-            return Script.Refuse("Creuser coûte deux points d'action.");
+            return Script.Refuse(refusal);
         }
 
         var cell = CurrentExplorer.Cell;
@@ -1630,7 +1703,7 @@ public sealed class GameState
             return Script.Refuse($"Pas d'Éboulis sur {dig.Cell}.");
         }
 
-        Pay(GrantedAction.Dig, 2);
+        Pay(GrantedAction.Dig, DigCost);
         return Script.Of(new RubbleCleared(dig.Cell));
     }
 
@@ -1654,7 +1727,10 @@ public sealed class GameState
             yield break;
         }
 
+        var opening = new Answer();
+
         foreach (var asking in Ask(
+            opening,
             DecisionKind.SanctuarySite,
             "Le sac est vide : par où s'ouvre le Sanctuaire ?",
             Leader.Id,
@@ -1663,7 +1739,7 @@ public sealed class GameState
             yield return asking;
         }
 
-        var chosen = sites[_answer];
+        var chosen = sites[opening.Option];
 
         Board.Place(chosen.Hall, chosen.HallTile, chosen.Exit.From);
         Board.PlaceFixed(chosen.Vault, chosen.VaultTile);
@@ -2139,7 +2215,10 @@ public sealed class GameState
             yield break;
         }
 
+        var awakening = new Answer();
+
         foreach (var asking in Ask(
+            awakening,
             DecisionKind.GuardianAwakening,
             "Un Gardien s'éveille : sur quelle case Gardien ?",
             explorer.Id,
@@ -2148,7 +2227,7 @@ public sealed class GameState
             yield return asking;
         }
 
-        var woken = pockets[_answer];
+        var woken = pockets[awakening.Option];
 
         _guardians.Add(woken);
         yield return new GuardianAppeared(woken);
@@ -2209,7 +2288,10 @@ public sealed class GameState
 
         if (prey.Count > 0)
         {
+            var victim = new Answer();
+
             foreach (var asking in Ask(
+                victim,
                 DecisionKind.GuardianTarget,
                 $"Le Gardien de {cell} frappe : qui encaisse ?",
                 Leader.Id,
@@ -2218,7 +2300,7 @@ public sealed class GameState
                 yield return asking;
             }
 
-            var struck = prey[_answer];
+            var struck = prey[victim.Option];
             yield return new GuardianAttacked(cell, struck.Id);
 
             foreach (var wound in Wound(struck, GuardianDamage))
@@ -2233,7 +2315,10 @@ public sealed class GameState
 
         if (steps.Count > 0)
         {
+            var way = new Answer();
+
             foreach (var asking in Ask(
+                way,
                 DecisionKind.GuardianStep,
                 $"Le Gardien de {cell} avance : par où ?",
                 Leader.Id,
@@ -2242,7 +2327,7 @@ public sealed class GameState
                 yield return asking;
             }
 
-            var next = steps[_answer];
+            var next = steps[way.Option];
 
             _guardians[index] = next;
             yield return new GuardianStepped(cell, next);
@@ -2256,7 +2341,10 @@ public sealed class GameState
             yield break;
         }
 
+        var pile = new Answer();
+
         foreach (var asking in Ask(
+            pile,
             DecisionKind.GuardianDig,
             $"Le Gardien de {cell} déblaie : quel Éboulis ?",
             Leader.Id,
@@ -2265,7 +2353,7 @@ public sealed class GameState
             yield return asking;
         }
 
-        var cleared = buried[_answer];
+        var cleared = buried[pile.Option];
 
         _rubble.Remove(cleared);
         yield return new GuardianClearedRubble(cell, cleared);

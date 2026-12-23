@@ -1,6 +1,7 @@
 using Godot;
 using SubTerra.Core.Explorers;
 using SubTerra.Core.Game;
+using SubTerra.Core.Seating;
 using SubTerra.Presentation;
 
 namespace SubTerra.App;
@@ -23,7 +24,7 @@ public partial class Lobby : Control
         Join,
     }
 
-    private readonly List<Session.Seat> _party = [];
+    private readonly List<Seat> _party = [];
     private readonly List<ExplorerSheet> _roster = [.. ExplorerRoster.All];
 
     private Session.LobbyMode _mode;
@@ -187,7 +188,7 @@ public partial class Lobby : Control
 
     private bool IsHost => !_online || Multiplayer.IsServer();
 
-    private long Me => _online ? Multiplayer.GetUniqueId() : Session.HostPeer;
+    private long Me => _online ? Multiplayer.GetUniqueId() : Seat.HostPeer;
 
     private void WelcomePeer(long peer)
     {
@@ -237,7 +238,7 @@ public partial class Lobby : Control
             return;
         }
 
-        RpcId(Session.HostPeer, nameof(AskClaim), sheetId);
+        RpcId(Seat.HostPeer, nameof(AskClaim), sheetId);
     }
 
     /// <summary>
@@ -264,7 +265,7 @@ public partial class Lobby : Control
 
         if (_party.Count < ExplorerRoster.LargestParty)
         {
-            _party.Add(new Session.Seat(sheetId, peer));
+            _party.Add(new Seat(sheetId, peer));
             Publish();
         }
     }
@@ -277,7 +278,7 @@ public partial class Lobby : Control
     {
         if (_online && IsHost)
         {
-            Rpc(nameof(SyncTable), Session.Encode(_party), _difficultyIndex, _seedText);
+            Rpc(nameof(SyncTable), Seat.Encode(_party), _difficultyIndex, _seedText);
         }
 
         Refresh();
@@ -287,7 +288,7 @@ public partial class Lobby : Control
     private void SyncTable(string party, int difficulty, string seed)
     {
         _party.Clear();
-        _party.AddRange(Session.Decode(party));
+        _party.AddRange(Seat.Decode(party));
         _difficultyIndex = difficulty;
         _seedText = seed;
         Refresh();
@@ -309,10 +310,10 @@ public partial class Lobby : Control
 
         if (_online)
         {
-            Rpc(nameof(Enter), Session.Encode(_party), _difficultyIndex, seed.ToString());
+            Rpc(nameof(Enter), Seat.Encode(_party), _difficultyIndex, seed.ToString());
         }
 
-        Enter(Session.Encode(_party), _difficultyIndex, seed.ToString());
+        Enter(Seat.Encode(_party), _difficultyIndex, seed.ToString());
     }
 
     /// <summary>
@@ -322,12 +323,17 @@ public partial class Lobby : Control
     [Rpc(CallLocal = false, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
     private void Enter(string party, int difficulty, string seed)
     {
-        Session.Party = Session.Decode(party);
-        Session.Difficulty = (Difficulty)difficulty;
-        Session.Seed = ulong.TryParse(seed, out var value) ? value : 42;
-        Session.IsOnline = _online;
-        Session.IsHost = IsHost;
-        Session.LocalPeer = Me;
+        var seats = Seat.Decode(party);
+        var value = ulong.TryParse(seed, out var parsed) ? parsed : 42;
+
+        if (_online)
+        {
+            Session.Online(seats, value, (Difficulty)difficulty, Me);
+        }
+        else
+        {
+            Session.Solo(seats.Select(seat => seat.SheetId), value, (Difficulty)difficulty);
+        }
 
         GetTree().ChangeSceneToFile("res://scenes/app/Main.tscn");
     }
@@ -833,7 +839,7 @@ public partial class Lobby : Control
         }
     }
 
-    private Control BuildSeat(Session.Seat seat, int index)
+    private Control BuildSeat(Seat seat, int index)
     {
         var sheet = ExplorerRoster.Find(seat.SheetId)!;
         var row = new HBoxContainer();

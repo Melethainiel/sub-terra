@@ -117,9 +117,7 @@ public partial class StyleBoard : Node3D
     private async Task Qualities()
     {
         SaveGame.Enabled = false;
-        Session.IsOnline = false;
-        Session.Seed = 7;
-        Session.Party = [.. new[] { "guerisseuse", "pretre", "guide", "combattante" }.Select(sheet => new Session.Seat(sheet, Session.HostPeer))];
+        Session.Solo(["guerisseuse", "pretre", "guide", "combattante"], 7);
         AddChild(GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate());
         var viewport = GetViewport().GetViewportRid();
         RenderingServer.ViewportSetMeasureRenderTime(viewport, true);

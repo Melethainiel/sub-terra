@@ -101,13 +101,7 @@ public partial class Home : Control
         {
             menu.AddChild(BuildDoor("Reprendre la partie", "round", () =>
             {
-                Session.Resume = saved;
-                Session.Party = [.. saved.Party.Select(sheet => new Session.Seat(sheet, Session.HostPeer))];
-                Session.Seed = saved.Seed;
-                Session.Difficulty = saved.Difficulty;
-                Session.IsOnline = false;
-                Session.IsHost = true;
-                Session.LocalPeer = Session.HostPeer;
+                Session.PickUp(saved);
                 GetTree().ChangeSceneToFile("res://scenes/app/Main.tscn");
             }));
         }
