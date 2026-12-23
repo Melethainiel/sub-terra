@@ -221,8 +221,12 @@ public class HandTests
         var hand = new Hand(Game("sapeur"));
         hand.Press(Card.Run);
 
+        Assert.False(hand.HasRoute);
         Assert.Equal(HandResult.None, hand.Click(Start));
-        Assert.Empty(hand.Targets);
+        Assert.True(hand.HasRoute);
+        // The way on from there, not from where the runner still stands.
+        Assert.Contains(Hub, hand.Targets.Keys);
+        Assert.All(hand.Targets.Keys, cell => Assert.NotNull(Start.DirectionTo(cell)));
         Assert.Equal(HandResult.None, hand.Click(Hub));
         var run = Assert.IsType<Run>(hand.Click(Start).Command);
 
@@ -542,6 +546,16 @@ public class HandTests
             if (card == Card.Run)
             {
                 Assert.Equal(HandResult.None, clicked);
+
+                // Any way on that is lit makes a route the engine takes.
+                foreach (var further in hand.Targets.Keys)
+                {
+                    var (longer, running, _) = PressOnACopy();
+                    running.Click(cell);
+                    running.Click(further);
+                    Accepts(longer, running.Press(card));
+                }
+
                 Accepts(copy, hand.Press(card));
             }
             else if (hand.Armed == card)

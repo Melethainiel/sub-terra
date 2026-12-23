@@ -4,8 +4,9 @@ namespace SubTerra.Presentation;
 
 /// <summary>
 /// One action in the hand along the bottom of the screen: its picture, its name, what it
-/// costs in the corner and the key that also plays it. It lifts under the pointer, and
-/// stands clear of the row while it waits for a cell to be pointed at.
+/// costs in the corner and the key that also plays it. It lifts under the pointer, or when
+/// the pad has come to it, and stands clear of the row while it waits for a cell to be
+/// pointed at.
 /// </summary>
 public partial class ActionCard : Button
 {
@@ -25,6 +26,10 @@ public partial class ActionCard : Button
 
     private bool _armed;
 
+    private bool _chosen;
+
+    private Control _key = null!;
+
     /// <summary>Whether the card is out of the hand, waiting on a target.</summary>
     public bool Armed
     {
@@ -34,6 +39,23 @@ public partial class ActionCard : Button
             _armed = value;
             Settle();
         }
+    }
+
+    /// <summary>Whether it is the one the pad has come to: what A would play.</summary>
+    public bool Chosen
+    {
+        get => _chosen;
+        set
+        {
+            _chosen = value;
+            Settle();
+        }
+    }
+
+    /// <summary>Whether the key that plays it is printed on it.</summary>
+    public bool ShowsKey
+    {
+        set => _key.Visible = value;
     }
 
     /// <summary>Whether it can be played right now.</summary>
@@ -88,7 +110,8 @@ public partial class ActionCard : Button
         var foot = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore };
         foot.AddThemeConstantOverride("separation", 5);
         foot.AddChild(Cost(cost));
-        foot.AddChild(Paper.KeyCap(key, 12));
+        card._key = Paper.KeyCap(key, 12);
+        foot.AddChild(card._key);
         column.AddChild(foot);
 
         card.MouseEntered += card.Settle;
@@ -130,10 +153,11 @@ public partial class ActionCard : Button
 
     private void Settle()
     {
-        var hovered = !Disabled && IsHovered();
-        var line = _armed ? Palette.Choice : hovered ? Paper.Sienna : Paper.BorderLine;
+        // The pad stops on a card that cannot be played too, to read what it is.
+        var hovered = _chosen || (!Disabled && IsHovered());
+        var line = _armed || _chosen ? Palette.Choice : hovered ? Paper.Sienna : Paper.BorderLine;
         var fill = _armed ? _accent.Lerp(Paper.CardSpine, 0.55f) : hovered ? Paper.CardSpine : Paper.Card;
-        _face.AddThemeStyleboxOverride("panel", Paper.WithMargins(Paper.CardStyle(fill, line, borderWidth: 2.5f, radius: 9f, lift: _armed ? 8f : hovered ? 6f : 3f), 6f, 6f));
+        _face.AddThemeStyleboxOverride("panel", Paper.WithMargins(Paper.CardStyle(fill, line, borderWidth: _chosen ? 4.5f : 2.5f, radius: 9f, lift: _armed ? 8f : hovered ? 6f : 3f), 6f, 6f));
 
         // Out of reach, it goes back into the shade rather than turning see-through.
         _face.Modulate = Disabled ? new Color(0.6f, 0.54f, 0.57f) : Colors.White;

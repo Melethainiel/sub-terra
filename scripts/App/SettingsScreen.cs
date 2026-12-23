@@ -7,7 +7,8 @@ namespace SubTerra.App;
 /// Réglages: only what already does something in this build. Plein écran, the quality of
 /// the picture and the vue par défaut are real and saved; the commands card underneath is a straight
 /// reprint of <see cref="ActionCards"/>, the same data the HUD deals its
-/// hand from, plus the keys no card carries.
+/// hand from, plus the keys no card carries — or what
+/// the buttons of the pad do, while one is in use.
 /// </summary>
 public partial class SettingsScreen : Control
 {
@@ -21,6 +22,12 @@ public partial class SettingsScreen : Control
         ("F1", "Aide : le but, un tour, les actions, le dé de Péril"),
         ("Échap", "Annuler / revenir à la vue du dessus / menu de partie"),
     ];
+
+    private Control _commands = null!;
+
+    private Label _viewNote = null!;
+
+    private Control _fullscreen = null!;
 
     private Control _viewRow = null!;
 
@@ -57,14 +64,36 @@ public partial class SettingsScreen : Control
         left.AddChild(BuildDisplaySection());
         left.AddChild(BuildSoundSection());
         sections.AddChild(left);
-        sections.AddChild(BuildCommandsSection());
+        _commands = new MarginContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        sections.AddChild(_commands);
+
+        NameControls();
+        Pad.Changed += NameControls;
+        Pad.Offer(this, GoHome, () => _fullscreen);
+    }
+
+    public override void _ExitTree() => Pad.Changed -= NameControls;
+
+    private void GoHome() => GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn");
+
+    /// <summary>Everything that names a key, or a button of the pad if that is what is in
+    /// hand.</summary>
+    private void NameControls()
+    {
+        foreach (var child in _commands.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        _commands.AddChild(BuildCommandsSection());
+        _viewNote.Text = $"{(Pad.InUse ? "Un bouton" : "V")} bascule entre les deux en cours de partie.";
     }
 
     private Control BuildHeader()
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 22);
-        row.AddChild(Paper.Link("‹ Accueil", () => GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn"), 22));
+        row.AddChild(Paper.Link("‹ Accueil", GoHome, 22));
         row.AddChild(Paper.Title("Réglages", 48, Paper.OnDark));
         return row;
     }
@@ -90,7 +119,8 @@ public partial class SettingsScreen : Control
 
         var fullscreen = new HBoxContainer();
         fullscreen.AddThemeConstantOverride("separation", 12);
-        fullscreen.AddChild(Paper.Checkbox(Settings.Fullscreen, on => Settings.Fullscreen = on));
+        _fullscreen = Paper.Checkbox(Settings.Fullscreen, on => Settings.Fullscreen = on);
+        fullscreen.AddChild(_fullscreen);
         fullscreen.AddChild(Paper.Text("Plein écran", 18));
         col.AddChild(fullscreen);
 
@@ -105,7 +135,8 @@ public partial class SettingsScreen : Control
         _viewRow = new MarginContainer();
         col.AddChild(_viewRow);
         RebuildViewRow();
-        col.AddChild(Note("V bascule entre les deux en cours de partie."));
+        _viewNote = Note("");
+        col.AddChild(_viewNote);
 
         return panel;
     }
@@ -195,6 +226,16 @@ public partial class SettingsScreen : Control
         var (panel, col) = BuildCard("Commandes", Palette.Meta);
         panel.SizeFlagsVertical = SizeFlags.ShrinkBegin;
 
+        if (Pad.InUse)
+        {
+            foreach (var hint in PadGlyph.Commands)
+            {
+                col.AddChild(BuildPadRow(hint));
+            }
+
+            return panel;
+        }
+
         var grid = new GridContainer { Columns = 2 };
         grid.AddThemeConstantOverride("h_separation", 34);
         grid.AddThemeConstantOverride("v_separation", 9);
@@ -214,6 +255,24 @@ public partial class SettingsScreen : Control
         }
 
         return panel;
+    }
+
+    private static Control BuildPadRow(PadHint hint)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 14);
+
+        var buttons = new HBoxContainer { CustomMinimumSize = new Vector2(104f, 36f), Alignment = BoxContainer.AlignmentMode.Center };
+        buttons.AddThemeConstantOverride("separation", 6);
+
+        foreach (var button in hint.Buttons)
+        {
+            buttons.AddChild(PadGlyph.Make(button, 30f));
+        }
+
+        row.AddChild(buttons);
+        row.AddChild(Paper.Text(hint.Words, 18));
+        return row;
     }
 
     private static Control BuildKeyRow(string key, string label, string? icon = null)

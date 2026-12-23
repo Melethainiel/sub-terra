@@ -12,9 +12,9 @@ namespace SubTerra.Presentation;
 /// stand and which cells the temple covers.
 /// </summary>
 /// <remarks>
-/// <see cref="Look"/>, <see cref="Zoom"/>, <see cref="Pan"/> and <see cref="AimAt"/>
-/// are the view's own verbs; <see cref="Handle"/> only translates the mouse and the
-/// keyboard into them.
+/// <see cref="Look"/>, <see cref="Zoom"/>, <see cref="Pan"/>, <see cref="AimAt"/>
+/// and <see cref="Seek"/> are the view's own verbs; <see cref="Handle"/> only translates
+/// the mouse and the keyboard into them, and the table the pad.
 /// </remarks>
 public partial class TableView : Node
 {
@@ -96,6 +96,9 @@ public partial class TableView : Node
     private float _lookPitch;
     private ExplorerId? _lookSubject;
 
+    /// <summary>The cell the look is on its way to. It is aimed at from the start.</summary>
+    private Cell? _turningTo;
+
     public TableView(Camera3D camera, DirectionalLight3D sun, Atmosphere atmosphere, BoardView board, bool inside)
     {
         Name = "TableView";
@@ -127,12 +130,41 @@ public partial class TableView : Node
         set
         {
             _mayLook = value;
-            Input.MouseMode = Inside && value ? Input.MouseModeEnum.Captured : Input.MouseModeEnum.Visible;
+            Pad.CapturesPointer = Inside && value;
         }
     }
 
+    /// <summary>The cell aimed at.</summary>
+    public Cell? Aim => _hovered;
+
+    /// <summary>The way that is up on the screen: the Temple is seen from above with the
+    /// North at the top, and an Explorer looks where they look.</summary>
+    public Direction Up
+    {
+        get
+        {
+            if (!Inside)
+            {
+                return Direction.North;
+            }
+
+            // The camera looks down its -Z; rows grow towards +Z.
+            var ahead = -_camera.GlobalBasis.Z;
+            return Mathf.Abs(ahead.X) > Mathf.Abs(ahead.Z)
+                ? ahead.X > 0f ? Direction.East : Direction.West
+                : ahead.Z > 0f ? Direction.South : Direction.North;
+        }
+    }
+
+    /// <summary>The mouse is let go of with the table.</summary>
+    public override void _ExitTree() => Pad.CapturesPointer = false;
+
     /// <summary>Changes view. Nothing moves until the next <see cref="Frame"/>.</summary>
-    public void Toggle() => Inside = !Inside;
+    public void Toggle()
+    {
+        Inside = !Inside;
+        _turningTo = null;
+    }
 
     /// <summary>
     /// Places the camera for the current view and returns the cell aimed at: the one
@@ -154,7 +186,7 @@ public partial class TableView : Node
             FrameExplorer();
             // The crosshair has moved with the camera even though nothing was input:
             // what it now rests on is what a click would act on.
-            _hovered = CellAt(default);
+            _hovered = _turningTo ?? CellAt(default);
         }
         else
         {
@@ -172,7 +204,13 @@ public partial class TableView : Node
 
     public override void _Process(double delta)
     {
-        if (Inside || _panFor is null)
+        if (Inside)
+        {
+            TurnOn((float)delta);
+            return;
+        }
+
+        if (_panFor is null)
         {
             return;
         }
@@ -223,6 +261,56 @@ public partial class TableView : Node
     }
 
     /// <summary>
+    /// Aims at a cell that was not pointed at: in first person the look turns to it, from
+    /// above the view backs off if it is out of the picture.
+    /// </summary>
+    public void Seek(Cell cell)
+    {
+        if (Inside)
+        {
+            if (MayLook && CellAt(default) != cell)
+            {
+                _turningTo = cell;
+            }
+        }
+        else if (!GetViewport().GetVisibleRect().HasPoint(_camera.UnprojectPosition(BoardView.ToWorld(cell))))
+        {
+            Zoom(-1f);
+        }
+
+        AimAt(cell);
+    }
+
+    /// <summary>A little further towards the cell being turned to; its middle is what the
+    /// crosshair ends on.</summary>
+    private void TurnOn(float delta)
+    {
+        if (_turningTo is not { } cell)
+        {
+            return;
+        }
+
+        var to = BoardView.ToWorld(cell) - _camera.Position;
+        var flat = new Vector2(to.X, to.Z).Length();
+
+        // Underfoot there is no way to turn to: only down.
+        var yaw = flat < 0.1f ? _lookYaw : Mathf.RadToDeg(Mathf.Atan2(-to.X, -to.Z));
+        var pitch = Mathf.Clamp(Mathf.RadToDeg(Mathf.Atan2(to.Y, flat)), LookPitchMin, LookPitchMax);
+        var left = Mathf.Wrap(yaw - _lookYaw, -180f, 180f);
+        var share = 1f - Mathf.Exp(-14f * delta);
+        var there = Mathf.Abs(left) < 0.5f && Mathf.Abs(pitch - _lookPitch) < 0.5f;
+
+        _lookYaw += there ? left : left * share;
+        _lookPitch = there ? pitch : Mathf.Lerp(_lookPitch, pitch, share);
+        _camera.RotationDegrees = new Vector3(_lookPitch, _lookYaw, 0f);
+
+        if (there)
+        {
+            _turningTo = null;
+        }
+    }
+
+    /// <summary>
     /// Turns the first-person look, in degrees: + X to the right, + Y downwards, as on
     /// screen. The crosshair stays at the centre and the world turns under it, so what
     /// is now dead ahead is aimed at.
@@ -234,6 +322,7 @@ public partial class TableView : Node
             return;
         }
 
+        _turningTo = null;
         _lookYaw -= degrees.X;
         _lookPitch = Mathf.Clamp(_lookPitch - degrees.Y, LookPitchMin, LookPitchMax);
 
@@ -383,6 +472,7 @@ public partial class TableView : Node
         var facing = _facing.GetValueOrDefault(explorer, Direction.South);
         _lookYaw = BoardView.QuarterTurnDegrees * (int)facing;
         _lookPitch = RestPitchDegrees;
+        _turningTo = null;
     }
 
     /// <summary>Keeps the whole temple in frame as it grows.</summary>

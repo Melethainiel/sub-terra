@@ -30,6 +30,13 @@ public sealed class Hand(GameState game)
     /// <summary>The targeted card waiting on a cell, if any.</summary>
     public Card? Armed { get; private set; }
 
+    /// <summary>Whether Courir has a route that could be sent as it stands: pressing the
+    /// card again does.</summary>
+    public bool HasRoute => _route.Count > 0;
+
+    /// <summary>Where the steps clicked so far lead.</summary>
+    private Cell RouteEnd => _route.Aggregate(game.CurrentExplorer.Cell, (cell, step) => cell.Neighbour(step));
+
     private bool IsFrozen => game.IsOver || game.Pending is not null;
 
     /// <summary>The ability behind an ability card, for whoever's turn it is.</summary>
@@ -240,10 +247,10 @@ public sealed class Hand(GameState game)
                     Light(game.RubbleTargets(), Aim.Rubble);
                     break;
 
-                // Only the first step of a route can be vouched for in advance; the
-                // rest are trusted to the click, then checked once the route is sent.
-                case Card.Run when _route.Count == 0:
-                    Light(game.RunTargets(), Aim.Step);
+                // Each step from where the ones before it lead; the engine checks the
+                // whole route again once it is sent.
+                case Card.Run:
+                    Light(_route.Count == 0 ? game.RunTargets() : game.RunOnTargets(RouteEnd), Aim.Step);
                     break;
 
                 case Card.Heal:
@@ -334,12 +341,7 @@ public sealed class Hand(GameState game)
     /// </summary>
     private HandResult ContinueRun(Cell cell)
     {
-        var projected = game.CurrentExplorer.Cell;
-
-        foreach (var step in _route)
-        {
-            projected = projected.Neighbour(step);
-        }
+        var projected = RouteEnd;
 
         if (projected.DirectionTo(cell) is not { } direction)
         {

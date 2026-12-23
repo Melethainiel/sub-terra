@@ -249,6 +249,7 @@ public partial class Hud : CanvasLayer
         var stack = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         stack.AddThemeConstantOverride("separation", 9);
         _actions.AddChild(stack);
+        stack.AddChild(BuildNote());
 
         var hand = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
         hand.AddThemeConstantOverride("separation", 5);
@@ -267,12 +268,14 @@ public partial class Hud : CanvasLayer
         _abilityRow.AddThemeConstantOverride("separation", 5);
         hand.AddChild(_abilityRow);
 
-        var strip = Paper.Sheet(18f, 3f, bg: Paper.CardShade, radius: 8f, lift: 2f);
+        var strip = _strip = Paper.Sheet(18f, 3f, bg: Paper.CardShade, radius: 8f, lift: 2f);
         strip.MouseFilter = Control.MouseFilterEnum.Ignore;
         strip.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
         _hintBar = Paper.Text("", 15);
         _hintBar.HorizontalAlignment = HorizontalAlignment.Center;
         strip.AddChild(_hintBar);
+        _padHints = new MarginContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        strip.AddChild(_padHints);
         stack.AddChild(strip);
     }
 
@@ -350,6 +353,9 @@ public partial class Hud : CanvasLayer
         {
             _hintBar.Text = GrantedLine(game) + _hintBar.Text;
         }
+
+        ShowPadHints(game, mine, hand);
+        Choose(Pad.InUse ? _chosen : null);
     }
 
     /// <summary>
@@ -531,9 +537,9 @@ public partial class Hud : CanvasLayer
         var aside = decision.Kind switch
         {
             DecisionKind.TileOrientation =>
-                "\nElle est posée à l'essai sur le plateau : molette ou R pour la tourner.",
+                $"\nElle est posée à l'essai sur le plateau : {(Pad.InUse ? "la croix" : "molette ou R")} pour la tourner.",
             DecisionKind.GuardianAwakening =>
-                "\nIl se dresse à l'essai sur le plateau : molette ou R pour changer de case.",
+                $"\nIl se dresse à l'essai sur le plateau : {(Pad.InUse ? "la croix" : "molette ou R")} pour changer de case.",
             DecisionKind.Reroll =>
                 "\nAventurière : autant de relances qu'elle veut, 1 ♥ chacune.",
             _ => string.Empty,

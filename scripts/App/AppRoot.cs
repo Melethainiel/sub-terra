@@ -9,7 +9,7 @@ using SubTerra.Presentation;
 namespace SubTerra.App;
 
 /// <summary>
-/// Drives a game from the keyboard and mouse: the screen around this machine's
+/// Drives a game from the keyboard and mouse, or a gamepad: the screen around this machine's
 /// <see cref="SharedTable"/>. It redraws the board after each command, handing the
 /// board whatever events the command produced so a tile can show what just
 /// happened to it.
@@ -128,6 +128,7 @@ public partial class AppRoot : Node3D
         _table = SitAtTable();
         _hand = new Hand(Game);
         RecallFacing();
+        ListenToPad();
 
         Refresh();
         Say(resumed ? "La partie reprend où elle s'était arrêtée." : "L'expédition entre dans le temple.");
@@ -162,6 +163,8 @@ public partial class AppRoot : Node3D
 
     public override void _ExitTree()
     {
+        LeavePad();
+
         if (Net.Instance is { } net && net.Table == this)
         {
             net.Table = null;
@@ -203,6 +206,13 @@ public partial class AppRoot : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (@event is InputEventJoypadButton button)
+        {
+            OnPad(button);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         // The menu open, the table waits: Échap closes it, and nothing else gets through.
         if (_hud.MenuOpen)
         {
@@ -691,6 +701,7 @@ public partial class AppRoot : Node3D
         _board.Render(Game.Board, Previewed(), rubble: Game.Rubble, sanctuary: Sanctuary());
         _tokens.Render(Game, _view.Inside ? Due : null, Stirring());
         _hud.Highlight(_option);
+        AimAtAnswer();
     }
 
     /// <summary>
@@ -751,13 +762,19 @@ public partial class AppRoot : Node3D
         }
 
         Light(aimed);
+        ShowHud();
+        SyncLook();
+        SettlePad();
+    }
+
+    private void ShowHud()
+    {
         _hud.SetAiming(_view.Inside);
         _hud.Show(Game, Mine && _table.Begun, Notice(), _hand);
 
         // Nothing is badged for a table watching someone else turn a tile: the board
         // in front of them is bare, and a badge would point at a tile that isn't there.
         _hud.Highlight(Mine ? _option : -1);
-        SyncLook();
     }
 
     private void ToggleView()

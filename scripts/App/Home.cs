@@ -31,6 +31,7 @@ public partial class Home : Control
         stage.AddChild(BuildMenu());
 
         AddChild(BuildFooter());
+        Pad.Offer(this);
     }
 
     /// <summary>The dark gathers on the side the words are on.</summary>
@@ -124,7 +125,7 @@ public partial class Home : Control
         return menu;
     }
 
-    /// <summary>One door: a card with its drawing, that slides forward under the pointer.</summary>
+    /// <summary>One door: a card with its drawing, that slides forward under the pointer or the pad.</summary>
     private static Control BuildDoor(string label, string icon, Action onChosen)
     {
         var place = new MarginContainer { MouseFilter = MouseFilterEnum.Ignore };
@@ -148,6 +149,8 @@ public partial class Home : Control
 
         door.MouseEntered += () => Slide(14);
         door.MouseExited += () => Slide(0);
+        door.FocusEntered += () => Slide(14);
+        door.FocusExited += () => Slide(0);
         return place;
     }
 

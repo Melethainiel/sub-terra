@@ -218,6 +218,7 @@ public partial class Hud
 
         AddChild(veil);
         _ending = veil;
+        Pad.Offer(veil);
 
         card.Modulate = Colors.Transparent;
         var tween = veil.CreateTween().SetParallel();

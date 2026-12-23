@@ -5,7 +5,7 @@ namespace SubTerra.Presentation;
 
 /// <summary>
 /// The rules at a glance, on F1: the goal, a turn, what the actions cost, the six
-/// faces of the Peril die, and the keys. A reminder for the table, not the rulebook.
+/// faces of the Peril die, and the keys or the pad's buttons. A reminder for the table, not the rulebook.
 /// </summary>
 public partial class Hud
 {
@@ -70,10 +70,10 @@ public partial class Hud
 
         foreach (var action in ActionCards.All)
         {
-            actions.AddChild(Pictured(action.Icon, $"{action.Name} — {action.Cost.Replace("—", "gratuit")}", 226f, action.Key));
+            actions.AddChild(Pictured(action.Icon, $"{action.Name} — {action.Cost.Replace("—", "gratuit")}", 226f, Pad.InUse ? null : action.Key));
         }
 
-        actions.AddChild(Pictured("ability", "Capacités de l'Explorateur", 226f, "1 · 2"));
+        actions.AddChild(Pictured("ability", "Capacités de l'Explorateur", 226f, Pad.InUse ? null : "1 · 2"));
 
         var right = Column(columns);
         Heading(right, "Le dé de Péril");
@@ -84,14 +84,51 @@ public partial class Hud
         }
 
         Heading(right, "Au plateau");
+
+        if (Pad.InUse)
+        {
+            foreach (var hint in PadGlyph.Commands)
+            {
+                right.AddChild(Commanded(hint));
+            }
+
+            Lay(veil);
+            return;
+        }
+
         Line(right, "Prendre une carte, au bouton ou au clavier, puis cliquer la case visée.");
         Line(right, "Molette ou R : tourner la tuile, ou changer de case, avant de trancher.");
         Line(right, "Vue du dessus : molette ou + / − pour zoomer, flèches ou clic du milieu pour déplacer la vue.");
         Line(right, "V : vue à la première personne ↔ vue du dessus.   Échap ou clic droit : annuler — sinon, le menu (sauvegarder, quitter).");
         Line(right, "F1 : cette aide.");
 
-        AddChild(veil);
-        _help = veil;
+        Lay(veil);
+    }
+
+    private void Lay(Control help)
+    {
+        AddChild(help);
+        _help = help;
+        Pad.Offer(help, ToggleHelp);
+    }
+
+    /// <summary>What some of the pad's buttons do, the buttons in a column of their own.</summary>
+    private static Control Commanded(PadHint hint)
+    {
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 10);
+
+        var buttons = new HBoxContainer { CustomMinimumSize = new Vector2(76f, 0f), Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
+        buttons.AddThemeConstantOverride("separation", 4);
+
+        foreach (var button in hint.Buttons)
+        {
+            buttons.AddChild(PadGlyph.Make(button, 24f));
+        }
+
+        row.AddChild(buttons);
+        row.AddChild(Paper.Text(hint.Words, 16));
+        return row;
     }
 
     private const float ColumnWidth = 470f;

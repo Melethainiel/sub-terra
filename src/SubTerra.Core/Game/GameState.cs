@@ -349,6 +349,12 @@ public sealed class GameState
     internal IEnumerable<Cell> RunTargets() =>
         RequireActive() is null && ActionPoints >= RunCost ? Steps().Select(CurrentExplorer.Cell.Neighbour) : [];
 
+    /// <summary>Where a route that has come as far as <paramref name="from"/> could go on to,
+    /// the Temple staying as it is.</summary>
+    internal IEnumerable<Cell> RunOnTargets(Cell from) => DirectionExtensions.All
+        .Where(direction => StepRejection(CurrentExplorer, from, direction) is null)
+        .Select(from.Neighbour);
+
     internal IEnumerable<Cell> RubbleTargets() => DigRejection() is null ? DigTargets() : [];
 
     public CommandResult Execute(GameCommand command)

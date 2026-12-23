@@ -48,6 +48,7 @@ public partial class Lobby : Control
     private LineEdit _seedInput = null!;
     private Button _startButton = null!;
     private Label _hintLabel = null!;
+    private Label _rosterNote = null!;
 
     public override void _Ready()
     {
@@ -63,6 +64,10 @@ public partial class Lobby : Control
         Multiplayer.ConnectedToServer += OnConnected;
         Multiplayer.ConnectionFailed += OnConnectionFailed;
         Multiplayer.ServerDisconnected += OnHostGone;
+
+        NameControls();
+        Pad.Changed += NameControls;
+        Pad.Offer(this, GoHome, () => _rosterGrid.GetChildren().OfType<Control>().ElementAtOrDefault(_focus));
 
         // Both branches end by calling Refresh() themselves — there is no bare
         // "nothing has happened yet" state to draw on top of.
@@ -184,6 +189,7 @@ public partial class Lobby : Control
         Multiplayer.ConnectedToServer -= OnConnected;
         Multiplayer.ConnectionFailed -= OnConnectionFailed;
         Multiplayer.ServerDisconnected -= OnHostGone;
+        Pad.Changed -= NameControls;
     }
 
     private bool IsHost => !_online || Multiplayer.IsServer();
@@ -399,16 +405,24 @@ public partial class Lobby : Control
         body.AddChild(BuildRight());
     }
 
+    private void GoHome()
+    {
+        Drop();
+        GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn");
+    }
+
+    /// <summary>How the roster is gone through: walking onto a face with the pad reads
+    /// their sheet, where the mouse takes a click.</summary>
+    private void NameControls() => _rosterNote.Text = Pad.InUse
+        ? "Passe de l'un à l'autre pour lire sa fiche ; le bouton l'emmène ou le laisse."
+        : "Un clic pour lire sa fiche, un second pour l'emmener ou le laisser.";
+
     private Control BuildHeader()
     {
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 16);
 
-        var back = Paper.Link("‹ Accueil", () =>
-        {
-            Drop();
-            GetTree().ChangeSceneToFile("res://scenes/app/Home.tscn");
-        }, 22);
+        var back = Paper.Link("‹ Accueil", GoHome, 22);
 
         var title = Paper.Title(_mode == Session.LobbyMode.Solo ? "Partie solo" : "Partie coopérative", 48, Paper.OnDark);
 
@@ -498,7 +512,8 @@ public partial class Lobby : Control
         var col = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
         col.AddThemeConstantOverride("separation", 10);
         col.AddChild(Paper.Title("Les Explorateurs", 30, Paper.OnDark));
-        col.AddChild(Paper.Text("Un clic pour lire sa fiche, un second pour l'emmener ou le laisser.", 17, Paper.OnDark with { A = 0.8f }));
+        _rosterNote = Paper.Text("", 17, Paper.OnDark with { A = 0.8f });
+        col.AddChild(_rosterNote);
 
         _rosterGrid = new GridContainer { Columns = 4, SizeFlagsVertical = SizeFlags.ExpandFill };
         _rosterGrid.AddThemeConstantOverride("h_separation", 14);
@@ -661,9 +676,19 @@ public partial class Lobby : Control
         card.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         card.SizeFlagsVertical = SizeFlags.ShrinkBegin;
         card.MouseDefaultCursorShape = CursorShape.PointingHand;
+        card.AddToGroup(Pad.Pressable);
+        card.FocusEntered += () =>
+        {
+            if (_focus != index)
+            {
+                _focus = index;
+                Refresh();
+            }
+        };
         card.GuiInput += input =>
         {
-            if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true })
+            if (input is not (InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true }
+                or InputEventJoypadButton { ButtonIndex: JoyButton.A, Pressed: true }))
             {
                 return;
             }

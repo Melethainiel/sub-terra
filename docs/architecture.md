@@ -213,8 +213,10 @@ redessin après elle couperait sa lecture. `Hand.CatchUp` suit la partie à chaq
 redessin : il met en main la carte qu'une capacité vient d'offrir, et repose celle
 qui ne sert plus.
 
-Deux bancs d'essai jouent la vraie interface sans joueur : `_table_shots.tscn`
-et `_ability_shots.tscn`, qui imprime le journal et l'état après chaque étape. `BoardView` passe à chaque tuile
+Trois bancs d'essai jouent la vraie interface sans joueur : `_table_shots.tscn`,
+`_ability_shots.tscn`, qui imprime le journal et l'état après chaque étape, et
+`_pad_shots.tscn`, qui va de l'accueil à la table avec les seuls boutons d'une
+manette, vérifie ce que chacun fait et sort en erreur sinon. `BoardView` passe à chaque tuile
 qui implémente `ITileEventListener` les événements qui nomment sa case — le piège
 à pics donne son coup, les Ruines voient leurs éboulis tomber ou disparaître — et
 une tuile `IRubbleAwareTile` se recale sur `GameState.Rubble` à chaque redessin.
@@ -233,8 +235,8 @@ suivre, où il se tient et quelles cases couvre le temple (`Frame`, qui rend la
 case visée), de quel côté un Explorateur se tourne (`Faced`), et si le regard est
 libre (`MayLook`). Il répond où un clic tombe (`CellAt`) et où lancer les dés
 (`Throw`), et annonce un changement de visée (`Aimed`). Ses verbes — `Look`,
-`Zoom`, `Pan`, `AimAt` — ne supposent pas de souris : `Handle` y traduit la
-souris et le clavier. `AppRoot` reste le seul à lire les entrées et lui passe à
+`Zoom`, `Pan`, `AimAt`, `Seek` — ne supposent pas de souris : `Handle` y traduit la
+souris et le clavier, `AppRootPad.cs` la manette. `AppRoot` reste le seul à lire les entrées et lui passe à
 son tour, après le menu, `V`, `F1` et `Échap`.
 
 `AppRoot` place la caméra avant de lancer la lecture d'une commande : les dés
@@ -278,6 +280,22 @@ on répond au bouton ou directement sur le plateau.
 Jouer se fait en deux temps : on prend une carte, au bouton ou au clavier, puis on
 clique la case visée. Une carte qui ne vise rien est jouée aussitôt. `Échap` ou le
 clic droit reposent la carte en main.
+
+À la manette, il n'y a pas de pointeur : une carte de la main est toujours mise en
+avant, et une case éclairée toujours visée. `LB`/`RB` passent les cartes, `A` prend
+la carte puis joue sur la case, la croix ou le stick gauche saute d'une case éclairée
+à la suivante dans le sens de l'écran (`Pointing`, dans `SubTerra.Core.Board`), `B`
+repose. `Y` se maintient pour finir le tour. La sortie du Temple n'est jamais visée
+d'office : on ne sort qu'en la choisissant. Une fois visé, tout passe par les
+mêmes `PressCard` et `ClickOn` qu'à la souris.
+
+`Pad` (autoload, `scripts/Presentation`) sait laquelle, de la manette ou de la souris
+et du clavier, a servi en dernier ; tout ce qui nomme une commande écoute `Changed` et
+change de signes. Un écran s'y présente avec `Pad.Offer` : ses boutons se parcourent
+alors à la croix, et les siens seuls. En dehors de la manette, aucun bouton ne prend
+le focus : Espace rejouerait le dernier cliqué au lieu de finir le tour. Les signes
+des boutons sont dessinés par `PadGlyph` (Xbox, Steam Deck ou PlayStation), et
+`NumberPad` écrit les adresses, les ports et les graines sans clavier.
 
 Le clic ne passe par aucun collisionneur : on projette le rayon de la caméra sur
 le plan de la table et on arrondit. Le plateau est une grille, pas une scène à

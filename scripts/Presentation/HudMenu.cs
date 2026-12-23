@@ -78,7 +78,7 @@ public partial class Hud
             Offer("Sauvegarder", "save");
         }
 
-        Offer("Aide (F1)", "help");
+        Offer("Aide", "help");
         Offer("Quitter vers l'accueil", "home");
         Offer("Quitter le jeu", "quit");
 
@@ -89,6 +89,7 @@ public partial class Hud
 
         AddChild(veil);
         _menu = veil;
+        Pad.Offer(veil, () => EmitSignal(SignalName.MenuChosen, "resume"));
     }
 
     /// <summary>A short line under the party bar that says something was done, then goes.</summary>
