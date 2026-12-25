@@ -1,0 +1,724 @@
+using Godot;
+using SubTerra.Core.Board;
+using SubTerra.Core.Explorers;
+using SubTerra.Core.Game;
+using SubTerra.Presentation;
+using Task = System.Threading.Tasks.Task;
+
+namespace SubTerra.App;
+
+/// <summary>Films one shot of the trailer, named by TRAILER_SHOT, from a recorded game.</summary>
+public partial class Trailer : Node3D
+{
+    private const float PreRoll = 1f;   // cut off at the edit: SDFGI settles there
+    private GameRecord _rec = null!;
+    private GameState _game = null!;
+    private int _next;
+    private BoardView _board = null!;
+    private TokenView _tokens = null!;
+    private Choreographer _choreo = null!;
+    private Soundscape _sound = null!;
+    private Atmosphere _air = null!;
+    private DirectionalLight3D _sun = null!;
+    private Camera3D _cam = null!;
+    private CanvasLayer _titles = null!;
+    private AppRoot? _table;
+    private float _clock;
+    private readonly List<(float At, Vector3 Eye, Vector3 Look, float Fov)> _keys = [];
+    private readonly List<(float At, float Power, float Fade)> _shakes = [];
+    private Node3D? _lake;
+
+    public override async void _Ready()
+    {
+        SaveGame.Enabled = false;
+        AppRoot.OpensInside = false;
+        Input.MouseMode = Input.MouseModeEnum.Hidden;
+        AudioServer.SetBusMute(AudioServer.GetBusIndex("Ambience"), true);
+        AudioServer.SetBusMute(AudioServer.GetBusIndex("Music"), true);
+        Settings.ApplyQuality();
+        GetWindow().ContentScaleSize = new Vector2I(1600, 900);
+        _rec = GameRecord.Decode(Godot.FileAccess.GetFileAsString("res://trailer_game.txt"))!;
+        _titles = new CanvasLayer { Layer = 50 };
+        AddChild(_titles);
+        var name = OS.GetEnvironment("TRAILER_SHOT");
+        await (name switch
+        {
+            "lac" => Lac(), "equipe" => Equipe(), "tuiles" => Tuiles(), "interieur" => Interieur(), "interieur2" => Interieur2(),
+            "hud" => HudShot(), "gardien" => Gardien(), "de" => De(), "pics" => Pics(), "ruine" => Ruine(), "combat" => Combat(),
+            "cle" => Cle(), "malediction" => Malediction(), "eruption" => Eruption(), "relever" => Relever(), "engloutie" => Engloutie(),
+            "sortie" => Sortie(), "but" => But(), "depart" => Depart(), "explo" => Explo(), "marche" => Marche(), "cle2" => Cle2(), "cle3" => Cle3(), "fuite" => Fuite(), "titre" => Titre(), _ => Task.CompletedTask,
+        });
+        GetTree().Quit();
+    }
+
+    // ── Stage ───────────────────────────────────────────────────────────────
+
+    private void Stage(bool inside = false, float sun = 0.9f)
+    {
+        _air = Atmosphere.In(this);
+        _lake = Temple.Lake();
+        AddChild(_lake);
+        _board = new BoardView { Name = "BoardView" };
+        _tokens = new TokenView { Name = "TokenView" };
+        _choreo = new Choreographer { Name = "Choreographer" };
+        _sound = new Soundscape { Name = "Soundscape" };
+        AddChild(_sound); AddChild(_board); AddChild(_tokens); AddChild(_choreo);
+        _sun = new DirectionalLight3D { LightColor = new Color(1f, 0.9f, 0.8f), LightEnergy = sun, ShadowEnabled = true, Visible = !inside };
+        _sun.Transform = new Transform3D(new Basis(new Vector3(0.866f, 0f, -0.5f), new Vector3(-0.25f, 0.866f, -0.433f), new Vector3(0.433f, 0.5f, 0.75f)), new Vector3(0, 8, 0));
+        AddChild(_sun);
+        _cam = new Camera3D { Current = true, Fov = 40f };
+        AddChild(_cam);
+        _board.ShowVaults(inside);
+        _air.Enter(inside);
+    }
+
+    private void SkipTo(int command)
+    {
+        var sheets = _rec.Party.Select(ExplorerRoster.Find).OfType<ExplorerSheet>();
+        _game = GameState.NewGame(sheets, _rec.Seed, _rec.Difficulty);
+        for (_next = 0; _next < command; _next++) _game.Execute(CommandCodec.Decode(_rec.Commands[_next])!);
+        Draw(null);
+    }
+
+    private (Cell, int)? Hall() => _game.SanctuaryHall is { } hall ? (hall, _game.KeysDeposited) : null;
+
+    private void Draw(IReadOnlyList<GameEvent>? events)
+    {
+        _board.Render(_game.Board, null, events, _game.Rubble, Hall());
+        _tokens.Render(_game);
+        if (events is not null)
+            _choreo.Play(events, _board, _tokens, null, _by, id => Throw(_game.Explorers[id.Value].Cell), _sound.At);
+    }
+
+    private (Vector3, Vector3, float) Throw(Cell cell)
+    {
+        var to = _cam.GlobalBasis.Z with { Y = 0f };
+        return (BoardView.ToWorld(cell) + to.Normalized() * 0.75f, to.Normalized(), Dice.Size * 0.62f);
+    }
+
+    /// <summary>Plays the next command; <paramref name="only"/> filters what is shown of it.</summary>
+    private IReadOnlyList<GameEvent> Play(Func<GameEvent, bool>? only = null)
+    {
+        _by = _game.CurrentExplorer.Id;
+        var events = _game.Execute(CommandCodec.Decode(_rec.Commands[_next++])!).Events;
+        Draw(only is null ? events : [.. events.Where(only)]);
+        return events;
+    }
+
+    // ── Clock and camera ────────────────────────────────────────────────────
+
+    public override void _Process(double delta)
+    {
+        _clock += (float)(delta / Engine.TimeScale);
+        if (_keys.Count == 0 || _cam is null) return;
+        var t = _clock - PreRoll;
+        var i = _keys.FindLastIndex(k => k.At <= t);
+        var (eye, look, fov) = (_keys[0].Eye, _keys[0].Look, _keys[0].Fov);
+        if (i >= 0)
+        {
+            var a = _keys[i];
+            var b = _keys[Math.Min(i + 1, _keys.Count - 1)];
+            var u = b.At > a.At ? Mathf.Clamp((t - a.At) / (b.At - a.At), 0f, 1f) : 1f;
+            if (_eased) u = u * u * (3f - 2f * u);
+            (eye, look, fov) = (a.Eye.Lerp(b.Eye, u), a.Look.Lerp(b.Look, u), Mathf.Lerp(a.Fov, b.Fov, u));
+        }
+        foreach (var (at, power, fade) in _shakes.Where(s => s.At <= t))
+        {
+            var p = power * Mathf.Exp(-(t - at) / fade);
+            eye += new Vector3(Mathf.Sin(t * 61f) + Mathf.Sin(t * 37f + 1f), Mathf.Sin(t * 53f + 2f) + Mathf.Sin(t * 29f), 0f) * p * 0.5f;
+        }
+        _cam.Fov = fov;
+        _cam.LookAtFromPosition(eye, look, Vector3.Up);
+    }
+
+    private ExplorerId _by;
+    private bool _eased;
+    private void Key(float at, Vector3 eye, Vector3 look, float fov = 40f) => _keys.Add((at, eye, look, fov));
+    private void Shake(float power, float fade = 0.35f) => _shakes.Add((_clock - PreRoll, power, fade));
+
+    private async Task At(float t)
+    {
+        while (_clock - PreRoll < t) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
+    private static Vector3 W(int c, int r, float x = 0f, float y = 0f, float z = 0f) => BoardView.ToWorld(new Cell(c, r)) + new Vector3(x, y, z);
+
+    private void Blur(float near, float far, float amount = 0.06f)
+    {
+        _cam.Attributes = new CameraAttributesPractical
+        {
+            DofBlurFarEnabled = true, DofBlurFarDistance = far, DofBlurFarTransition = far * 0.8f,
+            DofBlurNearEnabled = near > 0f, DofBlurNearDistance = near, DofBlurNearTransition = near * 0.6f, DofBlurAmount = amount,
+        };
+    }
+
+    private OmniLight3D Lamp(Vector3 at, Color colour, float energy, float range)
+    {
+        var lamp = new OmniLight3D { Position = at, LightColor = colour, LightEnergy = energy, OmniRange = range };
+        AddChild(lamp);
+        return lamp;
+    }
+
+    // ── Words ───────────────────────────────────────────────────────────────
+
+    /// <summary>A line at the foot of the picture, in the game's own lettering.</summary>
+    private void Say(string text, float at, float until, int size = 76, Color? colour = null, float bottom = 70f, float left = 0f)
+    {
+        var line = Paper.Title(text, size, colour ?? Paper.OnDark);
+        line.AddThemeFontOverride("font", Paper.Heavy);
+        line.AddThemeColorOverride("font_outline_color", Paper.BorderLine);
+        line.AddThemeConstantOverride("outline_size", 16);
+        line.AddThemeColorOverride("font_shadow_color", new Color(0.08f, 0.02f, 0.02f, 0.75f));
+        line.AddThemeConstantOverride("shadow_offset_y", 5);
+        line.AddThemeConstantOverride("shadow_outline_size", 20);
+        line.HorizontalAlignment = HorizontalAlignment.Center;
+        line.SetAnchorsPreset(Control.LayoutPreset.BottomWide);
+        line.OffsetTop = -bottom - size * 1.3f;
+        line.OffsetBottom = -bottom;
+        line.OffsetLeft = left;
+        line.Modulate = Colors.Transparent;
+        _titles.AddChild(line);
+        var show = line.CreateTween().SetIgnoreTimeScale();
+        show.TweenInterval(at + PreRoll);
+        show.TweenProperty(line, "modulate:a", 1f, 0.28f);
+        show.Parallel().TweenProperty(line, "offset_bottom", -bottom, 0.4f).From(-bottom + 22f).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        show.Parallel().TweenProperty(line, "offset_top", -bottom - size * 1.3f, 0.4f).From(-bottom - size * 1.3f + 22f).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        show.TweenInterval(until - at - 0.68f);
+        show.TweenProperty(line, "modulate:a", 0f, 0.28f);
+    }
+
+    /// <summary>The expedition's order of the moment, on the game's own paper; the Keys found so far beside it.</summary>
+    private void Order(string text, string icon, float at, float until, int keys = -1, float gained = -1f)
+    {
+        var card = Paper.Sheet(26f, 12f, lift: 7f);
+        var row = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        row.AddThemeConstantOverride("separation", 16);
+        row.AddChild(Paper.Icon(icon, 50f));
+        var words = Paper.Title(text, 40);
+        words.VerticalAlignment = VerticalAlignment.Center;
+        row.AddChild(words);
+        for (var i = 0; keys >= 0 && i < 3; i++)
+        {
+            var key = Paper.Icon("key", 44f);
+            var held = i < keys;
+            key.Modulate = held ? Colors.White : new Color(0.35f, 0.25f, 0.2f, 0.25f);
+            key.PivotOffset = new Vector2(22f, 22f);
+            row.AddChild(key);
+            if (i == keys && gained >= 0f)
+            {
+                var pop = key.CreateTween().SetIgnoreTimeScale();
+                pop.TweenInterval(gained + PreRoll);
+                pop.TweenProperty(key, "modulate", Colors.White, 0.12f);
+                pop.Parallel().TweenProperty(key, "scale", Vector2.One * 1.5f, 0.12f);
+                pop.TweenProperty(key, "scale", Vector2.One, 0.25f).SetTrans(Tween.TransitionType.Back).SetEase(Tween.EaseType.Out);
+            }
+        }
+        card.AddChild(row);
+        card.Position = new Vector2(64f, 770f);
+        card.Modulate = Colors.Transparent;
+        _titles.AddChild(card);
+        var show = card.CreateTween().SetIgnoreTimeScale();
+        if (at > 0f)
+        {
+            show.TweenInterval(at + PreRoll);
+            show.TweenProperty(card, "modulate:a", 1f, 0.2f);
+            show.Parallel().TweenProperty(card, "position:x", 64f, 0.35f).From(24f).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        }
+        else card.Modulate = Colors.White;
+        show.TweenInterval(until - Math.Max(at, -PreRoll) - 0.2f);
+        show.TweenProperty(card, "modulate:a", 0f, 0.2f);
+    }
+
+    /// <summary>What was just taken goes up, in its own light.</summary>
+    private void Taken(string piece, Vector3 from, float scale)
+    {
+        var up = Miniature.Piece(piece);
+        up.Scale = Vector3.One * scale; up.Position = from;
+        up.AddChild(new OmniLight3D { LightColor = Palette.Key, LightEnergy = 0.5f, OmniRange = 1.4f });
+        AddChild(up);
+        var t = up.CreateTween().SetParallel();
+        t.TweenProperty(up, "position:y", from.Y + 1.0f, 1.1f).SetTrans(Tween.TransitionType.Sine).SetEase(Tween.EaseType.Out);
+        t.TweenProperty(up, "rotation:y", 7f, 1.3f);
+        t.Chain().TweenProperty(up, "scale", Vector3.One * 0.01f, 0.25f);
+        t.Chain().TweenCallback(Callable.From(up.QueueFree));
+    }
+
+    private void Quiet() { while (_next < _rec.Commands.Count && _rec.Commands[_next] == "endturn") { _game.Execute(CommandCodec.Decode(_rec.Commands[_next++])!); } }
+
+    private async Task But()
+    {
+        Stage(sun: 0.12f); SkipTo(223); _eased = true;
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>().Where(n => n.Name.ToString().StartsWith("Explorer"))) n.Visible = false;
+        Key(0f, W(4, 8, 1.1f, 2.7f, 2.7f), W(4, 8, 0f, 0.75f, 0f), 34f);
+        Key(5f, W(4, 8, -0.5f, 2.0f, 2.0f), W(4, 8, 0f, 0.8f, 0f), 30f);
+        Order("Rapporter l'Artefact", "artefact", 1.2f, 4.5f);
+        await At(5f);
+    }
+
+    private async Task Depart()
+    {
+        Stage(sun: 0.5f); SkipTo(0);
+        foreach (var (who, x, z, turn) in new[] { (0, -0.15f, 0.75f, 8f), (1, 0.75f, 0.2f, -8f), (2, -0.95f, 0.1f, 18f), (3, 0.05f, -0.55f, 5f) })
+            if (_tokens.ExplorerNode(new ExplorerId(who)) is { } one) { one.Position = W(3, 0, x, 0f, z); one.RotationDegrees = new Vector3(0f, turn, 0f); }
+        Key(0f, W(3, 0, 1.1f, 2.3f, 4.9f), W(3, 0, 0f, 0.95f, 0f), 38f);
+        Key(2.6f, W(3, 0, 0.6f, 2.0f, 4.2f), W(3, 0, 0f, 1.0f, 0f), 36f);
+        await At(2.6f);
+    }
+
+    /// <summary>One passage opened after another, close to whoever opens it, to the first Key.</summary>
+    private async Task Explo()
+    {
+        Stage(sun: 0.55f); SkipTo(73); _eased = true;
+        Key(0f, W(3, 2, -0.6f, 3.6f, 4.9f), W(3, 2, -0.5f, 0.4f, 0.4f), 40f);
+        Key(2.4f, W(3, 2, 0.6f, 4.0f, 4.9f), W(3, 2, 0.2f, 0.3f, 0.6f), 40f);
+        Key(5f, W(4, 2, -0.5f, 3.4f, 4.0f), W(4, 2, -0.5f, 0.4f, 0f), 38f);
+        Order("Trouver les trois Clés", "key", 0.4f, 9f, 0);
+        foreach (var (at, command) in new[] { (0.15f, 73), (0.95f, 75), (2.0f, 77), (2.95f, 78) })
+        {
+            await At(at);
+            while (_next < command) _game.Execute(CommandCodec.Decode(_rec.Commands[_next++])!);
+            Play(e => e is not (DieRolled or PerilRolled));
+        }
+        await At(5f);
+    }
+
+    /// <summary>The same way, on foot, to the Key at the end of it.</summary>
+    private async Task Marche()
+    {
+        Stage(inside: true); SkipTo(79);
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>().Where(n => n.Name.ToString().StartsWith("Explorer") || n.Name.ToString().StartsWith("Guardian"))) n.Visible = false;
+        (float T, Vector3 At, Vector3 Look)[] way =
+        [
+            (0f, W(2, 0, 0f, 1.6f, -0.4f), W(2, 1, 0f, 1.35f, 1f)),
+            (2.2f, W(2, 1, 0f, 1.6f, 0.9f), W(2, 2, 0f, 1.25f, 0.6f)),
+            (3.1f, W(2, 2, 0f, 1.6f, -0.35f), W(2, 2, 1.0f, 1.3f, 0.9f)),
+            (3.8f, W(2, 2, 0.25f, 1.6f, 0f), W(3, 2, 0f, 1.3f, 0f)),
+            (5.6f, W(3, 2, 0.2f, 1.6f, 0f), W(4, 2, 0f, 1.05f, 0f)),
+            (7.4f, W(4, 2, -1.15f, 1.5f, 0f), W(4, 2, 0f, 0.75f, 0f)),
+        ];
+        // Resampled smoothly, with the bob of somebody walking.
+        for (var t = 0f; t <= 7.4f; t += 0.05f)
+        {
+            var i = Math.Min(Array.FindLastIndex(way, k => k.T <= t), way.Length - 2);
+            var (a, b) = (way[i], way[i + 1]);
+            var (z, c) = (way[Math.Max(i - 1, 0)], way[Math.Min(i + 2, way.Length - 1)]);
+            var u = (t - a.T) / (b.T - a.T);
+            var bob = new Vector3(0f, Mathf.Abs(Mathf.Sin(t * 5.2f)) * 0.045f, 0f);
+            Key(t, a.At.CubicInterpolate(b.At, z.At, c.At, u) + bob, a.Look.CubicInterpolate(b.Look, z.Look, c.Look, u) + bob * 0.6f, 68f);
+        }
+        Order("Trouver les trois Clés", "key", 0f, 9f, 0, 6.45f);
+        for (var t = 0.3f; t < 6.3f; t += Mathf.Pi / 5.2f) { await At(t); Audio.Instance?.Play("step", -3f); }
+        await At(6.4f);
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>().Where(n => n.Name.ToString().StartsWith("Item"))) n.Visible = false;
+        Audio.Instance?.Play("key_pickup");
+        Taken(Miniature.Key, W(4, 2, 0f, 0.45f, 0f), 1.6f);
+        await At(7.6f);
+    }
+
+    private async Task Cle2()
+    {
+        Stage(sun: 0.55f); SkipTo(139);
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>().Where(n => n.Name == "Explorer_2")) n.Visible = false;
+        Key(0f, W(5, 3, -1.2f, 3.3f, 3.4f), W(5, 3, 0f, 0.6f, 0f), 37f);
+        Key(2.6f, W(5, 3, -0.8f, 2.8f, 2.9f), W(5, 3, 0f, 0.75f, 0f), 35f);
+        Order("Trouver les trois Clés", "key", 0f, 9f, 1, 0.65f);
+        await At(0.6f); Play(); Taken(Miniature.Key, W(5, 3, -0.6f, 0.5f, 0.45f), 2f);
+        await At(2.7f);
+    }
+
+    private async Task Cle3()
+    {
+        Stage(sun: 0.55f); SkipTo(165);
+        Key(0f, W(5, 4, -1.3f, 3.2f, 3.7f), W(5, 4, 0f, 0.75f, 0f), 39f);
+        Key(2.6f, W(5, 4, -0.8f, 2.8f, 3.1f), W(5, 4, 0f, 0.8f, 0f), 36f);
+        Order("Trouver les trois Clés", "key", 0f, 9f, 2, 1.35f);
+        await At(0.25f); Play(e => e is GuardianEliminated); Audio.Instance?.Play("guardian_strike", 2f); Shake(0.13f, 0.25f);
+        await At(1.3f); Play(); Taken(Miniature.Key, W(5, 4, -0.6f, 0.5f, 0.45f), 2f);
+        await At(2.7f);
+    }
+
+    /// <summary>The Guide runs with the Artefact, the lava one gallery behind.</summary>
+    private async Task Fuite()
+    {
+        Stage(sun: 0.5f); SkipTo(248);
+        _sun.LightColor = new Color(1f, 0.5f, 0.32f);
+        Embers(W(3, 3), new Vector3(4f, 0.2f, 3f), 200, 3f);
+        Key(0f, W(4, 3, -0.6f, 3.4f, 4.6f), W(4, 3, -0.6f, 0.6f, 0f), 42f);
+        Key(2.6f, W(2, 2, 1.2f, 3.4f, 5.0f), W(2, 2, 0.7f, 0.6f, 0f), 42f);
+        await At(0.15f); Engine.TimeScale = 0.42f; Play(e => e is ExplorerMoved);
+        await At(0.6f); Fill(new Cell(4, 3), 0.35f); Audio.Instance?.Play("lava_flood"); Shake(0.12f, 0.5f);
+        await At(1.3f); Fill(new Cell(3, 3), 0.35f); Audio.Instance?.Play("lava_flood", -2f); Shake(0.12f, 0.5f);
+        await At(2.0f); Fill(new Cell(3, 2), 0.35f); Shake(0.12f, 0.5f);
+        await At(2.7f);
+        Engine.TimeScale = 1f;
+    }
+
+    // ── Lava, staged: the engine floods a tile, this shows it filling ───────
+
+    private void Fill(Cell cell, float over = 0.9f, float level = 0.34f)
+    {
+        var lava = new ShaderMaterial { Shader = GD.Load<Shader>("res://resources/shaders/lava.gdshader") };
+        lava.SetShaderParameter("scale", 0.9f);
+        lava.SetShaderParameter("crust", 0.3f);
+        lava.SetShaderParameter("energy", 1.5f);
+        lava.SetShaderParameter("flow", 0.12f);
+        var pool = new MeshInstance3D { Mesh = new PlaneMesh { Size = Vector2.One * 2.96f }, MaterialOverride = lava, Position = BoardView.ToWorld(cell) + new Vector3(0f, -0.25f, 0f), CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        AddChild(pool);
+        var glow = Lamp(BoardView.ToWorld(cell) + new Vector3(0f, 1f, 0f), Palette.LavaGlow, 0f, 5f);
+        var rise = pool.CreateTween().SetParallel();
+        rise.TweenProperty(pool, "position:y", level, over).SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        rise.TweenProperty(glow, "light_energy", 4f, over * 0.5f);
+    }
+
+    private void Embers(Vector3 at, Vector3 box, int amount, float speed = 1.6f)
+    {
+        var dot = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(3f, 1.1f, 0.25f), BillboardMode = BaseMaterial3D.BillboardModeEnum.Enabled };
+        AddChild(new CpuParticles3D
+        {
+            Position = at, Amount = amount, Lifetime = 4f, Preprocess = 4f, Mesh = new SphereMesh { Radius = 0.018f, Height = 0.036f, RadialSegments = 6, Rings = 3, Material = dot },
+            EmissionShape = CpuParticles3D.EmissionShapeEnum.Box, EmissionBoxExtents = box, Direction = Vector3.Up, Spread = 25f, Gravity = new Vector3(0.15f, 0.25f, 0f),
+            InitialVelocityMin = speed * 0.4f, InitialVelocityMax = speed, ScaleAmountMin = 0.4f, ScaleAmountMax = 1.4f,
+        });
+    }
+
+    // ── Shots ───────────────────────────────────────────────────────────────
+
+    private async Task Lac()
+    {
+        Stage(); SkipTo(0); _eased = true;
+        Embers(W(3, 1, 0f, -4f, 4f), new Vector3(12f, 0.5f, 9f), 260);
+        Key(0f, W(3, 0, -3f, -3.6f, 21f), W(3, 0, 0f, -2.6f, 0f), 42f);
+        Key(7.6f, W(3, 0, -0.8f, 3.6f, 9.5f), W(3, 0, 0f, 0.3f, 0f), 38f);
+        await At(7.8f);
+    }
+
+    private async Task Equipe()
+    {
+        Stage(); SkipTo(0); _eased = false;
+        foreach (var child in _tokens.GetChildren()) child.QueueFree();
+        string[] cast = ["archeologue", "guide", "gredin", "aristocrate", "contremaitre", "tireuse", "sapeur", "combattante", "guerisseuse", "pretre"];
+        // On the edge of the entrance's gallery, looking out over the lake.
+        for (var i = 0; i < cast.Length; i++)
+        {
+            var stand = Miniature.Stand($"res://resources/models/figures/{cast[i]}.glb", Miniature.ExplorerBase, Palette.SeatColor(i % 6), Palette.SeatColor(i % 6));
+            stand.Position = W(3, 0, (i - 4.5f) * 1.12f, 1.12f, 1.5f - (i % 2) * 0.32f);
+            stand.RotationDegrees = new Vector3(0f, i % 2 == 0 ? 14f : -8f, 0f);
+            AddChild(stand);
+        }
+        var plank = new MeshInstance3D { Mesh = new BoxMesh { Size = new Vector3(16f, 0.5f, 1.7f) }, Position = W(3, 0, 0f, 0.86f, 1.35f), MaterialOverride = Temple.Rock };
+        AddChild(plank);
+        for (var i = 0; i < 4; i++) Lamp(W(3, 0, -5.4f + i * 3.6f, 2.9f, 4.4f), Palette.Torchlight, 2.4f, 5.5f);
+        for (var i = 0; i < 3; i++) Lamp(W(3, 0, -4.5f + i * 4.5f, 2.4f, -0.6f), Palette.LavaGlow, 2.2f, 4.5f);
+        Embers(W(3, 0, 0f, 0f, -1.5f), new Vector3(9f, 0.5f, 1.5f), 120, 0.9f);
+        Key(0f, W(3, 0, -5.6f, 2.15f, 4.9f), W(3, 0, -4.6f, 2.0f, 1.3f), 34f);
+        Key(7.4f, W(3, 0, 4.9f, 2.15f, 4.9f), W(3, 0, 4.3f, 2.0f, 1.3f), 34f);
+        Blur(0f, 6.5f);
+        await At(7.6f);
+    }
+
+    private async Task Tuiles()
+    {
+        Stage(); SkipTo(85);
+        Key(0f, W(3, 3, 0.4f, 14f, 12.5f), W(3, 3, 0f, 0f, 0f), 42f);
+        Key(2.6f, W(3, 4, 0.8f, 18.5f, 15.5f), W(3, 4, 0f, 0f, 0.4f), 42f);
+        Order("Trouver les trois Clés", "key", 0f, 9f, 1);
+        var beat = 0.05f;
+        while (_next < 139)
+        {
+            await At(beat);
+            var fresh = new List<GameEvent>();
+            while (_next < 139 && fresh.Count == 0)
+                fresh.AddRange(_game.Execute(CommandCodec.Decode(_rec.Commands[_next++])!).Events.Where(e => e is TileRevealed));
+            Draw(fresh);
+            beat += 0.15f;
+        }
+        await At(2.7f);
+    }
+
+    private async Task Interieur()
+    {
+        Stage(inside: true); SkipTo(184);
+        Key(0f, W(4, 3, 0f, 1.62f, 0.9f), W(4, 7, 0f, 1.25f, 0f), 72f);
+        Key(2.8f, W(4, 5, 0f, 1.58f, 0.6f), W(4, 7, 0f, 1.2f, 0f), 66f);
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>().Where(n => n.Position.DistanceTo(W(4, 4)) < 3f)) n.Visible = false;
+        Order("Ouvrir le Sanctuaire", "key", 0.15f, 9f, 3);
+        await At(2.9f);
+    }
+
+    private async Task Interieur2()
+    {
+        Stage(inside: true); SkipTo(128);
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>()) n.Visible = false;
+        var beast = Miniature.Stand(TokenView.GuardianFigure, Miniature.GuardianBase, ring: Palette.Guardian);
+        beast.Position = W(2, 2, 0f, 0f, 0f); beast.RotationDegrees = new Vector3(0f, 180f, 0f);
+        AddChild(beast);
+        Lamp(W(2, 2, -0.5f, 0.5f, -1.0f), Palette.Guardian, 2.6f, 3f);
+        var walk = beast.CreateTween();
+        walk.TweenInterval(PreRoll + 1.0f);
+        walk.TweenProperty(beast, "position", W(2, 1, 0f, 0f, 0.9f), 0.5f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        Key(0f, W(2, 0, 0f, 1.6f, 0.3f), W(2, 2, 0f, 1.35f, 0f), 70f);
+        Key(2.8f, W(2, 0, 0f, 1.6f, 1.2f), W(2, 2, 0f, 1.35f, 0f), 60f);
+        await At(1.1f); Audio.Instance?.Play("guardian_step");
+        await At(1.4f); Shake(0.07f); Audio.Instance?.Play("guardian_step", 2f);
+        await At(2.9f);
+    }
+
+    private async Task Gardien()
+    {
+        Stage(sun: 0.45f); SkipTo(42); _eased = false;
+        // The Combattante opens a passage, and what was in it stands up in front of her.
+        Key(0f, W(0, 1, 3.2f, 2.9f, 4.3f), W(0, 1, 0.9f, 0.7f, 0f), 40f);
+        Key(5f, W(0, 1, 2.3f, 2.4f, 3.6f), W(0, 1, 0.6f, 1.0f, 0f), 37f);
+        Lamp(W(0, 1, 0.3f, 1.8f, 1.3f), Palette.Guardian, 1.6f, 3.2f);
+        Order("Trouver les trois Clés", "key", 0f, 9f, 1);
+        await At(0.45f);
+        Engine.TimeScale = 0.62f;
+        Play(e => e is not ExplorerMoved);
+        if (_tokens.ExplorerNode(new ExplorerId(1)) is { } she) { she.Position = W(1, 1, -1.0f, 0f, 0.15f); she.RotationDegrees = new Vector3(0f, -65f, 0f); }
+        await At(1.15f); Shake(0.09f);
+        await At(5f);
+        Engine.TimeScale = 1f;
+    }
+
+    private async Task De()
+    {
+        Stage(sun: 0.6f); SkipTo(182);
+        Key(0f, W(5, 6, 1.6f, 3.6f, 3.6f), W(5, 6, 0f, 0.3f, 0.6f), 38f);
+        Key(2.6f, W(5, 6, 1.0f, 2.9f, 3.0f), W(5, 6, 0f, 0.3f, 0.7f), 35f);
+        await At(0.05f);
+        Play(e => e is PerilRolled);
+        GD.Print("DE ", string.Join(";", _choreo.GetChildren().OfType<Node3D>().Select(n => $"{n.Name} {n.Position}")));
+        await At(2.7f);
+    }
+
+    private async Task Pics()
+    {
+        Stage(sun: 0.6f); SkipTo(89);
+        Key(0f, W(3, 4, -1.9f, 3.4f, 4.3f), W(3, 4, 0f, 0.45f, -0.6f), 40f);
+        Key(2.6f, W(3, 4, -1.3f, 2.5f, 3.4f), W(3, 4, 0f, 0.45f, 0f), 36f);
+        Order("Trouver les trois Clés", "key", 0f, 9f, 1);
+        await At(-0.15f);
+        Play(e => e is not DieRolled);
+        await At(0.47f); Shake(0.12f, 0.25f);
+        await At(2.7f);
+    }
+
+    private async Task Ruine()
+    {
+        Stage(sun: 0.55f); SkipTo(141);
+        Key(0f, W(2, 4, 1.6f, 4.8f, 3.6f), W(2, 4, 0f, 0.1f, 0.35f), 40f);
+        Key(2.6f, W(2, 4, 1.1f, 4.0f, 3.0f), W(2, 4, 0f, 0.1f, 0.35f), 37f);
+        await At(0.25f);
+        Play(e => e is RuinsCollapsed);
+        await At(0.55f); Shake(0.2f, 0.5f);
+        await At(2.7f);
+    }
+
+    private async Task Combat()
+    {
+        Stage(sun: 0.6f); SkipTo(133);
+        if (_tokens.ExplorerNode(new ExplorerId(1)) is { } she) { she.Position = W(2, 4, -0.55f, 0f, 0.1f); she.RotationDegrees = new Vector3(0f, 60f, 0f); }
+        var foe = _tokens.GuardianNodes.First(g => g.Cell == new Cell(2, 4)).Node;
+        foe.Position = W(2, 4, 0.5f, 0f, -0.1f); foe.RotationDegrees = new Vector3(0f, -40f, 0f);
+        Key(0f, W(2, 4, 0.5f, 2.7f, 4.2f), W(2, 4, 0f, 0.85f, 0f), 40f);
+        Key(2.6f, W(2, 4, 0.1f, 2.3f, 3.5f), W(2, 4, 0f, 0.9f, 0f), 36f);
+        await At(0.45f);
+        if (IsInstanceValid(_tokens.ExplorerNode(new ExplorerId(1)))) { var hit = _tokens.ExplorerNode(new ExplorerId(1))!; hit.CreateTween().TweenProperty(hit, "position", W(2, 4, 0.05f, 0f, 0.0f), 0.16f).SetEase(Tween.EaseType.In).SetTrans(Tween.TransitionType.Quad); }
+        await At(0.6f); Shake(0.16f, 0.25f);
+        var flash = Lamp(W(2, 4, 0.3f, 1.3f, 0.6f), new Color(1f, 0.85f, 0.5f), 8f, 5f);
+        flash.CreateTween().TweenProperty(flash, "light_energy", 0f, 0.2f);
+        Audio.Instance?.Play("guardian_strike", 2f);
+        var fall = foe.CreateTween().SetParallel();
+        fall.TweenProperty(foe, "position:y", -2.4f, 1.1f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        fall.TweenProperty(foe, "rotation_degrees", new Vector3(-24f, -10f, -14f), 1.1f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        await At(1.3f); Audio.Instance?.Play("collapse", -6f);
+        await At(2.7f);
+    }
+
+    private async Task Cle()
+    {
+        Stage(sun: 0.5f); SkipTo(222); _eased = true;
+        Key(0f, W(4, 7, 1.3f, 3.6f, 3.6f), W(4, 7, 0f, 0.8f, 0f), 38f);
+        Key(5f, W(4, 7, 0.7f, 4.2f, 6.6f), W(4, 7, 0f, 0.5f, 1.9f), 36f);
+        Embers(W(4, 7, 0f, 0f, 1f), new Vector3(1.5f, 0.2f, 2.5f), 40, 0.7f);
+        Order("Ouvrir le Sanctuaire", "key", 0f, 4.4f, 3);
+        await At(0.6f);
+        Play();
+        await At(5f);
+    }
+
+    private async Task Malediction()
+    {
+        Stage(sun: 0.4f); SkipTo(225); _eased = false;
+        Key(0f, W(4, 8, 1.3f, 2.6f, 2.9f), W(4, 8, 0f, 0.95f, 0f), 36f);
+        Key(5f, W(4, 8, 0.5f, 2.0f, 2.2f), W(4, 8, 0f, 1.15f, 0f), 32f);
+        Order("Ressortir avant l'éruption", "volcano", 2.2f, 9f);
+        if (_tokens.ExplorerNode(new ExplorerId(0)) is { } bearer) bearer.Position = W(4, 8, 0f, 0f, -0.62f);
+        await At(1.2f);
+        Play();
+        if (_tokens.ExplorerNode(new ExplorerId(0)) is { } now) now.Position = W(4, 8, 0f, 0f, -0.62f);
+        Taken(Miniature.Artefact, W(4, 8, 0f, 0.5f, 0.1f), 1.3f);
+        Shake(0.06f, 2.5f);
+        _sun.CreateTween().TweenProperty(_sun, "light_color", new Color(1f, 0.32f, 0.16f), 1.2f);
+        var red = Lamp(W(4, 8, 0.6f, 0.6f, 1.2f), Palette.LavaGlow, 0f, 4.5f);
+        red.CreateTween().TweenProperty(red, "light_energy", 5f, 1.4f);
+        Embers(W(4, 8), new Vector3(2f, 0.2f, 2f), 70, 1.4f);
+        await At(5f);
+    }
+
+    private async Task Eruption()
+    {
+        Stage(sun: 0.55f); SkipTo(252); _eased = false;
+        _sun.LightColor = new Color(1f, 0.5f, 0.32f);
+        Key(0f, W(4, 6, 5.5f, 6.5f, 11.5f), W(4, 6, -0.2f, 0f, 1.2f), 40f);
+        Key(5f, W(4, 6, 3.4f, 7.6f, 10.4f), W(4, 5, -0.2f, 0f, 1.0f), 40f);
+        Embers(W(4, 6, 0f, -2f, 2f), new Vector3(9f, 1f, 7f), 500, 4f);
+        await At(0.35f);
+        Audio.Instance?.Play("eruption", 2f);
+        Shake(0.3f, 1.6f);
+        _lake!.CreateTween().TweenProperty(_lake, "position:y", -2.2f, 4.5f).SetTrans(Tween.TransitionType.Sine);
+        var burst = Lamp(W(4, 8, 0f, 3f, 3f), Palette.LavaGlow, 0f, 16f);
+        burst.CreateTween().TweenProperty(burst, "light_energy", 14f, 0.25f);
+        Fill(new Cell(4, 8)); Fill(new Cell(4, 7), 1.4f);
+        Audio.Instance?.Play("lava_flood");
+        await At(1.9f); Fill(new Cell(4, 6)); Audio.Instance?.Play("lava_flood", -2f); Shake(0.14f, 0.6f);
+        await At(3.1f); Fill(new Cell(5, 6)); Fill(new Cell(6, 6)); Audio.Instance?.Play("lava_flood", -2f); Shake(0.14f, 0.6f);
+        await At(5f);
+    }
+
+    /// <summary>The Guérisseuse gets the Artefact's bearer back on their feet.</summary>
+    private async Task Relever()
+    {
+        Stage(sun: 0.5f); SkipTo(245); _eased = false;
+        _sun.LightColor = new Color(1f, 0.5f, 0.32f);
+        Key(0f, W(4, 3, 2.0f, 2.3f, 3.0f), W(4, 3, 0f, 0.6f, 0f), 38f);
+        Key(2.6f, W(4, 3, 1.5f, 1.9f, 2.6f), W(4, 3, 0f, 0.8f, 0f), 35f);
+        Embers(W(4, 3), new Vector3(3f, 0.2f, 3f), 90, 2f);
+        await At(0.6f);
+        Play();
+        await At(2.7f);
+    }
+
+    private async Task Engloutie()
+    {
+        Stage(sun: 0.5f); SkipTo(256); _eased = false;
+        _sun.LightColor = new Color(1f, 0.45f, 0.28f);
+        // She stands on (4,4); the lava comes up the gallery behind her.
+        Key(0f, W(4, 4, 2.3f, 3.0f, -3.9f), W(4, 4, 0f, 0.5f, 0.6f), 42f);
+        Key(2.8f, W(4, 4, 1.7f, 2.5f, -3.2f), W(4, 4, 0f, 0.55f, 0.4f), 38f);
+        foreach (var n in _tokens.GetChildren().OfType<Node3D>().Where(n => n.Name.ToString().StartsWith("Explorer"))) n.RotationDegrees = new Vector3(0f, 180f, 0f);
+        Embers(W(4, 5), new Vector3(3f, 0.2f, 3f), 220, 3f);
+        foreach (var c in new[] { new Cell(4, 7), new Cell(4, 6) }) Fill(c, 0.05f);
+        await At(0.1f); Fill(new Cell(4, 5), 0.5f); Audio.Instance?.Play("lava_flood"); Shake(0.12f, 0.6f);
+        await At(1.2f); Fill(new Cell(4, 4), 0.9f, 0.5f); Audio.Instance?.Play("lava_flood", 1f); Shake(0.2f, 0.6f);
+        if (_tokens.ExplorerNode(new ExplorerId(3)) is { } her)
+        {
+            var sink = her.CreateTween().SetParallel();
+            sink.TweenProperty(her, "position:y", -1.7f, 1.3f).SetDelay(0.25f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        }
+        await At(2.9f);
+    }
+
+    private async Task Sortie()
+    {
+        Stage(sun: 0.6f); SkipTo(263); _eased = false;
+        _sun.LightColor = new Color(1f, 0.6f, 0.42f);
+        foreach (var c in _game.Flooded) Fill(c, 0.05f);
+        Embers(W(3, 1), new Vector3(6f, 0.2f, 5f), 260, 3f);
+        Key(0f, W(3, 0, 2.6f, 4.4f, -6.6f), W(3, 0, -0.9f, 0.2f, 0.6f), 40f);
+        Key(4.8f, W(3, -1, 1.5f, 3.6f, -4.4f), W(3, -1, 0f, 0.7f, 0f), 38f);
+        await At(0.1f); Fill(new Cell(2, 1), 0.7f); Audio.Instance?.Play("lava_flood", -3f); Shake(0.12f, 0.8f);
+        await At(0.3f); Engine.TimeScale = 0.6f; Play();
+        await At(1.1f); Fill(new Cell(2, 0), 0.7f); Audio.Instance?.Play("lava_flood", -2f); Shake(0.12f, 0.8f);
+        await At(1.3f);
+        if (_tokens.ExplorerNode(new ExplorerId(0)) is { } him)
+        {
+            var run = him.CreateTween();
+            run.TweenProperty(him, "position", W(3, -1, 0f, 0.05f, 0.5f), 0.35f);
+            run.TweenProperty(him, "position", W(3, -1, 0f, 0.95f, -0.75f), 0.7f);
+            var day = Lamp(W(3, -1, 0f, 2.2f, -1.2f), new Color(1f, 0.95f, 0.85f), 0f, 5f);
+            day.CreateTween().TweenProperty(day, "light_energy", 7f, 0.9f);
+            Audio.Instance?.Play("step", -4f);
+        }
+        await At(1.9f); Fill(new Cell(3, 0), 0.8f); Audio.Instance?.Play("lava_flood", 1f); Shake(0.15f, 0.8f);
+        await At(5f);
+        Engine.TimeScale = 1f;
+    }
+
+    private async Task Titre()
+    {
+        AddChild(new TitleScene());
+        Embers(new Vector3(9f, -2f, 3f), new Vector3(9f, 1f, 5f), 200, 1.6f);
+        var shade = new TextureRect { StretchMode = TextureRect.StretchModeEnum.Scale, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, TextureFilter = CanvasItem.TextureFilterEnum.Linear, Texture = new GradientTexture2D { Width = 256, Height = 4, Gradient = new Gradient { Offsets = [0f, 0.34f, 0.6f], Colors = [new Color(0.05f, 0.025f, 0.05f, 0.85f), new Color(0.05f, 0.025f, 0.05f, 0.5f), new Color(0.05f, 0.025f, 0.05f, 0f)] } } };
+        shade.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        _titles.AddChild(shade);
+        var box = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        box.SetAnchorsPreset(Control.LayoutPreset.LeftWide);
+        box.OffsetLeft = 110f; box.OffsetRight = 900f;
+        box.AddThemeConstantOverride("separation", -26);
+        _titles.AddChild(box);
+        Label Word(string text, int size, Color colour, int outline, bool heavy = true)
+        {
+            var w = Paper.Title(text, size, colour);
+            if (heavy) w.AddThemeFontOverride("font", Paper.Heavy);
+            w.AddThemeColorOverride("font_outline_color", Paper.BorderLine);
+            w.AddThemeConstantOverride("outline_size", outline);
+            if (heavy)
+            {
+                w.AddThemeColorOverride("font_shadow_color", new Color("a5301a"));
+                w.AddThemeConstantOverride("shadow_offset_x", 5); w.AddThemeConstantOverride("shadow_offset_y", 9);
+                w.AddThemeConstantOverride("shadow_outline_size", outline);
+            }
+            w.Modulate = Colors.Transparent;
+            return w;
+        }
+        var words = new[] { (Word("SUB", 176, Paper.OnDark, 22), 0.05f), (Word("TERRA II", 176, Palette.Unknown, 22), 0.05f) };
+        foreach (var (w, _) in words) box.AddChild(w);
+        var gap = new Control { CustomMinimumSize = new Vector2(0f, 58f) }; box.AddChild(gap);
+        var sub = Word("Au bord de l'enfer", 64, Paper.OnDark, 14, false); box.AddChild(sub);
+        box.AddChild(new Control { CustomMinimumSize = new Vector2(0f, 72f) });
+        var foot = Word("1 à 6 joueurs, seul ou en coopération", 38, Paper.OnDark, 10, false); box.AddChild(foot);
+        void Show(Control c, float at, float t) { var s = c.CreateTween(); s.TweenInterval(PreRoll + at); s.TweenProperty(c, "modulate:a", 1f, t); }
+        foreach (var (w, at) in words) Show(w, at, 0.12f);
+        Show(sub, 1.2f, 0.5f); Show(foot, 2.4f, 0.5f);
+        await At(9.9f);
+    }
+
+    // ── The real table, HUD and all ─────────────────────────────────────────
+
+    private async Task HudShot()
+    {
+        Session.PickUp(_rec with { Commands = [.. _rec.Commands.Take(69)] });
+        _table = GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate<AppRoot>();
+        AddChild(_table);
+        await At(-0.7f);
+        for (var i = 0; i < 2; i++) Press(Godot.Key.Equal);
+        await At(0.3f); Hover(new Cell(3, 2));
+        await At(0.6f); Press(Godot.Key.R); 
+        await At(1.2f); Hover(new Cell(3, 2)); Click(new Cell(3, 2));
+        await At(2.1f); Press(Godot.Key.R);
+        await At(2.7f); Press(Godot.Key.R);
+        await At(3.3f); Click(new Cell(3, 2));
+        await At(4.2f); Press(Godot.Key.M);
+        await At(4.8f); Hover(new Cell(3, 2)); Click(new Cell(3, 2));
+        await At(5.4f); Press(Godot.Key.Space);
+        await At(7.8f);
+        GD.Print($"HUD: {_table.Game.CurrentExplorer.Name} pending={_table.Game.Pending?.Kind} tiles={_table.Game.Board.Tiles.Count}");
+    }
+
+    private Vector2 Screen(Cell cell) => _table!.GetNode<Camera3D>("Camera3D").UnprojectPosition(BoardView.ToWorld(cell));
+
+    private void Hover(Cell cell) => GetViewport().PushInput(new InputEventMouseMotion { Position = Screen(cell), GlobalPosition = Screen(cell) }, inLocalCoords: true);
+
+    private void Click(Cell cell)
+    {
+        foreach (var pressed in new[] { true, false })
+            GetViewport().PushInput(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = pressed, Position = Screen(cell), GlobalPosition = Screen(cell) }, inLocalCoords: true);
+    }
+
+    private static void Press(Key key)
+    {
+        Input.ParseInputEvent(new InputEventKey { Keycode = key, Pressed = true });
+        Input.ParseInputEvent(new InputEventKey { Keycode = key, Pressed = false });
+    }
+}

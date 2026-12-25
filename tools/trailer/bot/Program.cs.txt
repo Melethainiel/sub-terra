@@ -1,0 +1,78 @@
+using SubTerra.Core.Board; using SubTerra.Core.Explorers; using SubTerra.Core.Game; using SubTerra.Core.Tiles; using SubTerra.Core.Setup;
+var party = args[0].Split(','); var n = int.Parse(args[1]); var diff = Enum.Parse<Difficulty>(args[2]);
+var best = new System.Collections.Concurrent.ConcurrentBag<(double Score, GameRecord Rec, string Info)>();
+var outcomes = new System.Collections.Concurrent.ConcurrentDictionary<string,int>();
+Parallel.For(0, n, i => {
+  var r = Play((ulong)(i+1), new Random(i*31+7), party, diff);
+  outcomes.AddOrUpdate(r.Key, 1, (_, v) => v + 1);
+  if (r.Score > 0) best.Add((r.Score, r.Rec, r.Info));
+});
+foreach (var o in outcomes.OrderByDescending(o => o.Value)) Console.WriteLine($"{o.Key}: {o.Value}");
+var k = 0;
+foreach (var b in best.OrderByDescending(b => b.Score).Take(5)) { Console.WriteLine($"{b.Score:0.0} seed {b.Rec.Seed} {b.Info}"); File.WriteAllText($"best_{k++}.txt", b.Rec.Encode()); }
+
+static (string Key, double Score, GameRecord Rec, string Info) Play(ulong seed, Random rnd, string[] party, Difficulty diff)
+{
+  var g = GameState.NewGame(party.Select(p => ExplorerRoster.Find(p)!), seed, diff);
+  var rec = GameRecord.Start(seed, diff, party); var ev = new Dictionary<string,int>(); var spike = 0; var dart = 0;
+  bool Do(GameCommand c) { var r = g.Execute(c); if (!r.Accepted) return false; rec = rec.With(c);
+    foreach (var e in r.Events) { var t = e.GetType().Name; ev[t] = ev.GetValueOrDefault(t) + 1; if (e is TrapSprung ts) { if (ts.Trap == TileKind.SpikeTrap) spike++; else dart++; } } return true; }
+  for (var guard = 0; guard < 1500 && !g.IsOver; guard++) {
+    if (g.Pending is { } d) { Do(new Decide(Choose(d))); continue; }
+    if (!Act()) if (!Do(new EndTurn())) break;
+  }
+  int Choose(PendingDecision d) {
+    if (d.Kind == DecisionKind.Reroll) return d.Options.ToList().FindIndex(o => o.Label.Contains("arder")) is >= 0 and var x ? x : d.Options.Count - 1;
+    if (d.Kind is DecisionKind.TileOrientation) {
+      var s = d.Options.Select((o, i) => (i, v: DirectionExtensions.All.Sum(dir => { var c = o.Cell!.Value; var nb = c.Neighbour(dir); if (!o.Tile!.IsOpen(dir)) return 0.0; if (g.Board.TileAt(nb) is { } t) return t.IsOpen(dir.Opposite()) ? 1.2 : 0; return g.Board.Bounds.Contains(nb) ? 1.0 : -0.3; }) + rnd.NextDouble() * 0.3)).MaxBy(p => p.v); return s.i; }
+    return rnd.Next(d.Options.Count);
+  }
+  List<Cell>? Path(Cell from, Func<Cell,bool> goal) {
+    var dist = new Dictionary<Cell,double> { [from] = 0 }; var prev = new Dictionary<Cell,Cell>(); var pq = new PriorityQueue<Cell,double>(); pq.Enqueue(from, 0);
+    while (pq.TryDequeue(out var c, out var dc)) { if (dc > dist[c]) continue;
+      if (goal(c)) { var p = new List<Cell>(); while (c != from) { p.Add(c); c = prev[c]; } p.Reverse(); return p; }
+      foreach (var nb in g.Board.ConnectedNeighbours(c)) { if (g.Flooded.Contains(nb)) continue;
+        if (nb == TempleSetup.EntranceExit && !goal(nb)) continue;
+        var w = 1.0 + (g.Rubble.Contains(nb) ? 2.2 : 0) + (g.Board.TileAt(nb)!.Definition.Kind == TileKind.SpikeTrap ? 1.2 : 0) + 0.9 * g.Guardians.Count(x => x == nb);
+        if (dc + w < dist.GetValueOrDefault(nb, 1e9)) { dist[nb] = dc + w; prev[nb] = c; pq.Enqueue(nb, dc + w); } } }
+    return null; }
+  bool Go(Func<Cell,bool> goal) {
+    var me = g.CurrentExplorer; var p = Path(me.Cell, goal); if (p is null || p.Count == 0) return false;
+    var dir = me.Cell.DirectionTo(p[0])!.Value;
+    if (g.ActionPoints >= 2 && p.Count >= 3 && !p.Take(3).Any(g.Rubble.Contains)) { var steps = new List<Direction>(); var c = me.Cell; foreach (var q in p.Take(3)) { steps.Add(c.DirectionTo(q)!.Value); c = q; } if (Do(new Run(steps))) return true; }
+    if (Do(new Move(dir))) return true;
+    if (g.Rubble.Contains(p[0])) { if (Do(new Dig(p[0]))) return true; }
+    return false; }
+  bool Act() {
+    var me = g.CurrentExplorer; if (!me.IsPlaying) return false;
+    if (me.IsDown) return g.ActionPoints > 0 && rnd.NextDouble() < .5 && g.Explorers.Any(e => e != me && e.IsPlaying && !e.IsDown) && Go(c => c != me.Cell && g.ExplorersOn(c).Any(e => e.IsPlaying && !e.IsDown));
+    if (g.ActionPoints <= 0) { var rush = g.IsCursed && me.Health > 2 && !g.HasOverexerted; return rush && Do(new Overexert()); }
+    foreach (var a in new[] { "guerir" }) { foreach (var t in g.HealTargets(a).Where(t => g.Explorers[t.Value].Health <= 2)) if (me.Sheet!.First.Id == a && Do(new UseAbility(a, t))) return true; }
+    foreach (var ab in new[] { me.Sheet!.First.Id, me.Sheet!.Second.Id }) {
+      if (ab == "aneantir" && g.Guardians.Contains(me.Cell) && Do(new UseAbility(ab))) return true;
+      if (ab is "tir-de-precision" or "grenade") foreach (var c in g.AbilityCells(ab).ToList()) if (!g.ExplorersOn(c).Any() && g.AbilityAt(ab, c) is { } u && Do(u)) return true; }
+    if (g.Guardians.Contains(me.Cell) && !g.IsCursed && Do(new Attack())) return true;
+    foreach (var t in g.HealTargets().Where(t => g.Explorers[t.Value].Health == 0)) if (Do(new Heal(t))) return true;
+    if (me.Health <= 1 && rnd.NextDouble() < .7 && Do(new Heal(me.Id))) return true;
+    var hall = g.SanctuaryHall;
+    if (me.Carried == ItemKind.Artefact) return Go(c => c == TempleSetup.EntranceExit);
+    if (me.Carried is not null && hall is { } h) { if (me.Cell == h || me.Cell == g.SanctuaryVault) { if (Do(new DropItem())) return true; } return Go(c => c == h); }
+    foreach (var it in g.ItemsOn(me.Cell)) if (me.Carried is null && Do(new PickUpItem(it))) return true;
+    var artefactOut = g.Explorers.Any(e => e.Carried == ItemKind.Artefact);
+    if (artefactOut) return Go(c => c == TempleSetup.EntranceExit);
+    if (me.Carried is null && Path(me.Cell, c => g.ItemsOn(c).Any()) is { } kp && (kp.Count <= 3 || g.Bag.IsEmpty)) { var target = kp.Count > 0 ? kp[^1] : me.Cell; var closer = g.Explorers.Any(e => e != me && e.IsPlaying && !e.IsDown && e.Carried is null && (Path(e.Cell, c => c == target)?.Count ?? 99) < kp.Count); if (!closer && Go(c => c == target)) return true; }
+    if (g.Bag.IsEmpty) {
+      if (hall is null) return false;
+      // two wait near the hall, the rest head home
+      var near = g.Explorers.Where(e => e.IsPlaying && !e.IsDown && e.Carried is null).OrderBy(e => Path(e.Cell, c => c == hall)?.Count ?? 99).Take(1).Contains(me);
+      if (near) return me.Cell != hall && Go(c => c == hall);
+      return Path(me.Cell, c => c == TempleSetup.EntranceCrossing) is { Count: > 1 } && Go(c => c == TempleSetup.EntranceCrossing);
+    }
+    var exits = g.Exits().ToList();
+    if (exits.Count > 0) { var pick = exits.OrderByDescending(x => (x == Direction.South ? 0.5 : 0) + rnd.NextDouble()).First(); if (me.Health > 2 && rnd.NextDouble() < .25 && Do(new Explore(pick))) return true; if (Do(new Reveal(pick))) return true; }
+    var open = g.Board.OpenExits().Select(e => e.From).ToHashSet(); return Go(open.Contains);
+  }
+  var won = g.Outcome is not (Outcome.ForgottenForever or Outcome.InProgress); int E(string s) => ev.GetValueOrDefault(s);
+  var score = !won || !g.HasErupted ? 0 : 10 + Math.Min(spike, 3) * 2 + Math.Min(dart, 2) * 2 + Math.Min(E("RuinsCollapsed"), 2) * 3 + Math.Min(E("GuardianEliminated"), 4) + Math.Min(E("GuardianAttacked"), 5) * .5 + Math.Min(E("TilesFlooded"), 6) * 1.5 + g.Flooded.Count * .2 - g.Explorers.Count(e => e.IsDead) * 1.0;
+  return ($"{(won?1:0)} e={(g.HasErupted?1:0)} hall={(g.SanctuaryHall is null?0:1)} keys={g.KeysDeposited} curse={(g.IsCursed?1:0)}", score, rec, $"{g.Outcome} rounds {g.Round} cmds {rec.Commands.Count} flooded {g.Flooded.Count} " + string.Join(' ', ev.Select(p => $"{p.Key}={p.Value}")) + $" spike={spike} dart={dart}");
+}
