@@ -7,7 +7,8 @@
 Nothing is recorded or downloaded: every sound is built here from noise, damped
 resonators and additive tones, then placed in a cave by convolution with a
 synthetic impulse response. Deterministic — each sound has its own seed — so the
-files only change when this script does. Needs numpy and ffmpeg (libvorbis).
+files only change when this script does. Godot plays its own imported copy: open the
+editor, or run `godot-mono --headless --import`, or the old sounds go on playing. Needs numpy and ffmpeg (libvorbis).
 
 Writes Ogg Vorbis to resources/audio/: ambience/ (stereo loops), music/ (a
 stereo loop), sfx/ (mono, one file per variant: step_0.ogg, step_1.ogg…).
@@ -124,10 +125,36 @@ def tone(duration, freq, harmonics=1, detune=0.0, rng=None, glide=None):
     return out
 
 
-def bell(duration, freq, ratios=(1, 2.0, 3.01, 4.2, 5.43), decay=1.2, rng=None):
+def drum(duration, freq, decay=0.3, slap=0.25, rng=None):
+    """A skin struck by hand: the pitch drops as it settles, with a little of the palm."""
     rng = rng or np.random.default_rng(0)
-    return modes(duration, rng, [freq * r for r in ratios], [decay / (1 + 0.6 * i) for i in range(len(ratios))],
-                 [1.0 / (1 + 0.8 * i) for i in range(len(ratios))])
+    t = np.arange(samples(duration)) / SR
+    phase = 2 * np.pi * np.cumsum(freq * (1 + 0.7 * np.exp(-t / 0.025))) / SR
+    skin = np.sin(phase) * np.exp(-t / decay) * np.minimum(1, t / 0.002)
+    palm = band(noise(duration, rng), 180, 1600) * envelope(duration, 0.001, 0.05)
+    return fade_out(skin + palm * slap, duration * 0.2)
+
+
+def clink(duration, rng, low=900, high=4200, decay=0.03, partials=7):
+    """Old iron against iron: partials with no common note, gone at once. Kept short on
+    purpose — let metal ring and it turns into a doorbell."""
+    freqs = np.geomspace(low, high, partials) * rng.uniform(0.88, 1.12, partials)
+    ring = modes(duration, rng, freqs, decay * np.geomspace(1.4, 0.4, partials), np.geomspace(1, 0.35, partials))
+    return mix(ring * 0.35, band(noise(duration, rng), 1500, 8000) * envelope(duration, 0.0005, 0.012) * 0.6)
+
+
+def rub(duration, rng, low, high, grain=30):
+    """One thing drawn along another — cloth, iron or stone, by the band — catching as it goes."""
+    swell = np.sin(np.linspace(0, np.pi, samples(duration))) ** 1.5
+    return band(noise(duration, rng), low, high) * swell * (0.35 + 0.65 * smooth_random(duration, rng, grain))
+
+
+def horn(duration, freq, rng, attack=0.35):
+    """A low horn a long way down a gallery: breath, and few overtones."""
+    t = np.arange(samples(duration)) / SR
+    body = band(tone(duration, freq, 7) + tone(duration, freq * 1.004, 7), None, 480)
+    breath = band(noise(duration, rng), freq * 2, freq * 6) * 0.12
+    return (body + breath) * np.minimum(1, t / attack) ** 1.5 * np.minimum(1, (duration - t) / (duration * 0.45))
 
 
 def clicks(duration, rng, count, low, high, spread=1.0, level=1.0):
@@ -260,12 +287,12 @@ def tile_place(rng):
 
 
 def spikes(rng):
-    """Blades shooting out of an iron grate: a metallic shing and a thud."""
+    """Blades shooting out of an iron grate: a rasp of metal, cut short, and a thud."""
     d = 2.6
     rasp = band(noise(d, rng), 2500, 11000) * envelope(d, 0.002, 0.05)
-    ring = modes(d, rng, [2310, 3170, 4480, 5890, 7230], [0.5, 0.42, 0.3, 0.22, 0.15], [1, 0.8, 0.6, 0.45, 0.3], jitter=0.02)
+    ring = modes(d, rng, [2310, 3170, 4480, 5890, 7230], [0.03, 0.025, 0.02, 0.015, 0.01], [1, 0.8, 0.6, 0.45, 0.3], jitter=0.02)
     thud = modes(d, rng, [70, 120], [0.12, 0.08])
-    return trim(cave(mix(rasp * 0.7, ring * 0.35, thud * 0.8), 1.2, 0.25, rng=rng))
+    return trim(cave(mix(rasp * 0.7, ring * 0.35, thud * 0.8), 0.9, 0.15, darkness=2000, rng=rng))
 
 
 def darts(rng):
@@ -319,43 +346,48 @@ def guardian_strike(rng):
 
 
 def hurt(rng):
-    """Hearts lost: a dull blow and a falling tone."""
-    d = 0.8
-    blow = mix(modes(d, rng, [95, 150], [0.12, 0.08]), band(noise(d, rng), 200, 1800) * envelope(d, 0.002, 0.06) * 0.6)
-    fall = tone(d, 330, 4, glide=150) * envelope(d, 0.01, 0.35)
-    return trim(cave(mix(blow, band(fall, None, 1500) * 0.35), 0.9, 0.2, rng=rng))
+    """Hearts lost: a dull blow, and the breath it knocks out."""
+    d = 0.7
+    blow = mix(modes(d, rng, [82, 128], [0.09, 0.06]), band(noise(d, rng), 200, 1800) * envelope(d, 0.002, 0.06) * 0.6)
+    breath = peaks(noise(0.32, rng), [(520, 130, 1.0), (1150, 220, 0.5), (2500, 400, 0.15)]) * envelope(0.32, 0.03, 0.2)
+    return trim(cave(mix(blow, place(d, breath * 0.9, 0.05)), 0.9, 0.2, rng=rng))
 
 
 def heal(rng):
-    """Hearts regained: two soft bells, rising."""
-    d = 2.2
-    d = 3.6
-    return trim(cave(mix(place(d, bell(3.4, 880, rng=rng), 0), place(d, bell(3.4, 1318.5, rng=rng) * 0.8, 0.12)) * 0.6, 1.8, 0.35, rng=rng))
+    """Hearts regained: a bandage pulled tight, twice round, and a heart picking up."""
+    d = 1.7
+    wraps = [place(d, rub(0.3, rng, 700, 4200, 45) * g, at) for at, g in ((0.0, 0.5), (0.3, 0.65))]
+    beats = [place(d, drum(0.45, 58, 0.11, 0.04, rng) * g, at) for at, g in ((0.7, 1.0), (0.9, 0.65))]
+    return trim(cave(mix(*wraps, *beats), 0.9, 0.16, darkness=2200, rng=rng))
 
 
 def key_pickup(rng):
-    """A key lifted: a bright bell and a jingle."""
-    d = 4.5
-    chime = bell(4.5, 1320, ratios=(1, 2.76, 5.4, 8.93), decay=1.4, rng=rng)
-    jingle = clicks(0.3, rng, 8, 3000, 10000, spread=0.4, level=0.3)
-    return trim(cave(mix(chime * 0.6, jingle), 1.6, 0.3, rng=rng))
+    """A heavy iron key lifted off the stone: the scrape, then its bits knocking together."""
+    d = 0.9
+    scrape = rub(0.22, rng, 900, 5000, 60) * 0.55
+    knocks = [place(d, clink(0.2, rng, 750, 3800) * g, at) for at, g in ((0.17, 1.0), (0.27, 0.6), (0.34, 0.4), (0.46, 0.25))]
+    return trim(cave(mix(place(d, scrape, 0), *knocks), 0.9, 0.18, darkness=2600, rng=rng))
 
 
 def key_deposit(rng):
-    """A key into its lock: the clunk, then the lock answers."""
-    d = 4.0
-    clunk = modes(0.4, rng, [220, 480, 1100, 2400], [0.08, 0.06, 0.04, 0.02], [1, 0.7, 0.5, 0.3])
-    answer = mix(bell(3.6, 659.3, rng=rng), bell(3.6, 987.8, rng=rng) * 0.7)
-    return trim(cave(mix(place(d, clunk, 0), place(d, answer * 0.5, 0.18)), 2.0, 0.35, rng=rng))
+    """A key into its lock: it slides home, the wards give one by one, a stone bolt falls."""
+    d = 2.6
+    slide = rub(0.3, rng, 800, 4200, 50) * 0.5
+    wards = [place(d, clink(0.12, rng, 600, 3000, 0.018) * 0.55, 0.36 + i * 0.09) for i in range(4)]
+    grind = rub(0.75, rng, 70, 700, 18) * 0.9
+    bolt = mix(modes(0.9, rng, [48, 74, 118], [0.2, 0.14, 0.09], [1, 0.7, 0.4]), band(noise(0.9, rng), None, 900) * envelope(0.9, 0.003, 0.09) * 0.7)
+    return trim(cave(mix(place(d, slide, 0), *wards, place(d, grind, 0.75), place(d, bolt, 1.4)), 1.8, 0.3, darkness=2000, rng=rng))
 
 
 def artefact(rng):
-    """The Artefact revealed: a slow, shimmering chord."""
-    d = 4.0
-    chord = sum(tone(d, f, 1, detune=0.002, rng=rng) + tone(d, f * 1.003, 1) for f in (220, 261.6, 329.6, 440))
-    chord *= envelope(d, 1.4, 1.8, 0.5, curve=3)
-    sparkle = mix(*[place(d, bell(1.2, rng.uniform(1800, 3600), rng=rng) * 0.15, rng.uniform(0.3, 2.2)) for _ in range(9)])
-    return trim(cave(mix(chord * 0.25, sparkle), 3.0, 0.45, rng=rng))
+    """The Artefact revealed: slabs drawing apart, and air shut in for centuries let out."""
+    d = 4.6
+    grind = rub(2.4, rng, 60, 650, 14)
+    grit = clicks(2.4, rng, 60, 900, 5000, spread=1.0, level=0.25)
+    stop = modes(1.2, rng, [40, 61, 97], [0.35, 0.24, 0.14], [1, 0.7, 0.4])
+    air = peaks(noise(2.8, rng, "pink"), [(260, 70, 1.0), (640, 130, 0.5)]) * np.sin(np.linspace(0, np.pi, samples(2.8))) ** 2
+    deep = tone(3.4, 41, 2, glide=55) * np.sin(np.linspace(0, np.pi, samples(3.4))) ** 2
+    return trim(cave(mix(place(d, grind, 0), place(d, grit, 0), place(d, stop, 2.2), place(d, air * 0.9, 1.7), place(d, deep * 0.45, 0.8)), 2.6, 0.35, darkness=1800, rng=rng))
 
 
 def curse(rng):
@@ -404,17 +436,17 @@ def item_drop(rng):
 
 
 def ability(rng):
-    """An ability played: a rising sparkle over a soft swell."""
-    d = 1.6
-    swell = band(noise(d, rng), 1500, 8000) * np.sin(np.linspace(0, np.pi, samples(d))) ** 2
-    notes = mix(*[place(d, bell(0.9, f, rng=rng) * 0.2, i * 0.07) for i, f in enumerate((880, 1108.7, 1318.5, 1760, 2217.5))])
-    return trim(cave(mix(swell * 0.15, notes), 1.6, 0.35, rng=rng))
+    """An ability played: a coat swung round, and a palm on a drum."""
+    d = 0.9
+    swing = band(noise(0.34, rng), 300, 2600) * np.sin(np.linspace(0, np.pi, samples(0.34))) ** 3
+    return trim(cave(mix(place(d, swing * 0.7, 0), place(d, drum(0.6, 88, 0.12, 0.3, rng), 0.24)), 0.9, 0.2, darkness=2200, rng=rng))
 
 
 def turn_begin(rng):
-    """A turn passes: a low, soft gong."""
-    # Heard every turn: light and short, not a gong to sit through.
-    return trim(cave(bell(3.5, 220, ratios=(1, 2.4, 3.9, 5.1), decay=1.1, rng=rng) * 0.5, 2.0, 0.3, darkness=2000, rng=rng))
+    """A turn passes: two fingers on a slack drum."""
+    # Heard every turn: dry, low and short, or it is all one hears.
+    d = 0.5
+    return trim(cave(mix(drum(d, 72, 0.08, 0.12, rng), place(d, drum(0.35, 72, 0.06, 0.1, rng) * 0.5, 0.13)), 0.6, 0.12, darkness=1500, rng=rng))
 
 
 def ui_click(rng):
@@ -430,12 +462,12 @@ def ui_card(rng):
 
 
 def victory(rng):
-    """The Artefact is out: bells climbing to a major chord."""
-    d = 5.0
-    notes = [(0.0, 440), (0.18, 554.4), (0.36, 659.3), (0.54, 880)]
-    parts = [place(d, bell(3.5, f, rng=rng), at) for at, f in notes]
-    parts.append(place(d, mix(*[bell(4.0, f, rng=rng) for f in (440, 554.4, 659.3, 880)]) * 0.6, 0.9))
-    return trim(cave(mix(*parts) * 0.5, 2.5, 0.4, rng=rng))
+    """Out, with the Artefact: drums, and horns opening from below."""
+    d = 6.0
+    beats = [place(d, drum(1.2, 62, 0.26, 0.3, rng) * g, at) for at, g in ((0.0, 0.8), (0.3, 0.5), (0.6, 1.0), (1.8, 1.0))]
+    low = mix(horn(1.7, 110, rng), horn(1.7, 164.8, rng) * 0.8)
+    full = mix(horn(3.8, 73.4, rng), horn(3.8, 146.8, rng) * 0.9, horn(3.8, 220, rng) * 0.8, horn(3.8, 185, rng, 0.6) * 0.55)
+    return trim(cave(mix(*beats, place(d, low * 0.3, 0.3), place(d, full * 0.36, 1.8)), 2.4, 0.32, darkness=2600, rng=rng))
 
 
 def defeat(rng):
@@ -455,11 +487,12 @@ def cave_ambience(rng):
         low = band(noise(d + fade, rng, "brown"), 25, 140) * (0.6 + 0.4 * smooth_random(d + fade, rng, 0.08))
         air = band(noise(d + fade, rng, "pink"), 250, 1400) * (0.2 + 0.8 * smooth_random(d + fade, rng, 0.15) ** 2)
         drips = np.zeros(samples(d + fade))
-        for _ in range(16):
-            f = rng.uniform(700, 1400)
-            drip = tone(0.09, f, 1, glide=f * 1.9) * envelope(0.09, 0.001, 0.04)
-            drips += place(d + fade, drip * rng.uniform(0.2, 0.6), rng.uniform(0, d))
-        drips = cave(drips, 3.0, 0.8, darkness=5000, rng=rng)[: samples(d + fade)]
+        # Low and few, with the splash as loud as the note: higher, they chime.
+        for _ in range(9):
+            f = rng.uniform(260, 480)
+            drip = tone(0.07, f, 1, glide=f * 1.35) * envelope(0.07, 0.001, 0.025) + band(noise(0.07, rng), 500, 2200) * envelope(0.07, 0.001, 0.012) * 0.5
+            drips += place(d + fade, drip * rng.uniform(0.15, 0.45), rng.uniform(0, d))
+        drips = cave(drips, 2.2, 0.6, darkness=1600, rng=rng)[: samples(d + fade)]
         channels.append(loop(mix(low * 0.5, air * 0.12, drips * 0.5), fade))
     return np.stack(channels)
 
@@ -479,7 +512,7 @@ def volcano_rumble(rng):
 
 
 def theme(rng):
-    """The menus' music: a dark drone, a slow aeolian drift, far-off bells."""
+    """The menus' music: a dark drone, a slow aeolian drift, air in the galleries, a drum far below."""
     d, fade = 72.0, 6.0
     total = d + fade
     n = samples(total)
@@ -493,12 +526,19 @@ def theme(rng):
             pad += (tone(total, f, 8, detune=0.0015, rng=rng) + tone(total, f * 1.004, 8)) * weight
     cutoff = band(pad, None, 520)
     breathing = 0.75 + 0.25 * np.sin(2 * np.pi * t / 17)
-    bells = np.zeros(n)
-    for at in np.arange(3.0, d, 7.5):
-        f = rng.choice([440, 523.3, 659.3, 587.3, 392])
-        bells += place(total, bell(9.0, f, decay=3.0, rng=rng) * 0.25, at + rng.uniform(-1, 1))
-    left = loop(cave(cutoff * breathing * 0.08 + bells, 4.0, 0.5, darkness=4000, rng=rng)[:n], fade)
-    right = loop(cave(cutoff * breathing * 0.08 + np.roll(bells, samples(0.02)), 4.0, 0.5, darkness=4000, rng=np.random.default_rng(7))[:n], fade)
+    # Softened, or the skin's palm gives away how near it is.
+    beats = np.zeros(n)
+    for at in np.arange(4.0, d - 1, 9.0):
+        for after, g in ((0.0, 1.0), (0.75, 0.45)):
+            beats += place(total, band(drum(2.0, 48, 0.4, 0.1, rng), None, 300) * g, at + after)
+    drone = cutoff * breathing * 0.08
+
+    def side(seed):
+        air = np.random.default_rng(seed)
+        wind = peaks(noise(total, air, "pink"), [(310, 60, 1.0), (470, 90, 0.6)]) * smooth_random(total, air, 0.12) ** 2
+        return loop(cave(drone + wind * 0.5 + beats * 0.55, 4.0, 0.5, darkness=2500, rng=air)[:n], fade)
+
+    left, right = side(21), side(7)
     return np.stack([left, right])
 
 
