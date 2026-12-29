@@ -1,7 +1,7 @@
 # Le trailer
 
 Rendu dans le moteur du jeu, à partir d'une vraie partie (`partie.txt`, graine 9769,
-gagnée par un bot). Outils : godot-mono, sway, rsync, perl, ffmpeg, python avec numpy.
+gagnée par un bot). Outils : godot-mono, sway, rsync, ffmpeg, python avec numpy.
 
     tools/trailer/trailer.sh prepare
     tools/trailer/trailer.sh film 60 tout
@@ -21,11 +21,9 @@ gagnée par un bot). Outils : godot-mono, sway, rsync, perl, ffmpeg, python avec
 - Le fil est la quête : entrer, explorer, trois Clés, Sanctuaire, Artefact, sortie.
 - Aucun slogan. Seuls textes : les objectifs, sur les fiches en papier du jeu.
 
-## À reprendre
+## À savoir
 
-- Deuxième Clé : la Guérisseuse est surexposée.
-- La lave qui envahit les tuiles (`Fill`) n'existe que dans le trailer : le jeu ne montre
-  rien quand une tuile est engloutie. À remplacer par l'effet du jeu s'il arrive.
-- `Choreographer` : `SetParallel()` après `TweenInterval(at)` fait partir trop tôt la chute
-  d'un Explorateur à terre et d'un Gardien éliminé. Contourné dans `trailer.sh prepare`.
+- La lave est celle du jeu (`Temple.Flood`) ; `Fill` choisit seulement quand elle entre.
+- Les Clés et l'Artefact qui s'élèvent (`Taken`), les braises et quelques lampes n'existent
+  que dans le trailer.
 - Diffusion privée seulement, voir `docs/distribution.md`.

@@ -16,9 +16,9 @@ prepare() {
   cd "$W/game"
   sed -i '/^MCPRuntime=/d; s#^enabled=PackedStringArray.*#enabled=PackedStringArray()#; s/viewport_width=.*/viewport_width=1920/; s/viewport_height=.*/viewport_height=1080/' project.godot
   printf '\n[editor]\n\nmovie_writer/video_quality=0.97\nmovie_writer/speaker_mode=0\n' >> project.godot
-  # Tant que le jeu n'est pas corrigé : une chute attend son moment dans l'animation.
-  perl -0pi -e 's/(tween\.TweenInterval\(at\);\n\s+tween\.SetParallel\(\);\n\s+tween\.)Tween/$1Chain().Tween/g' scripts/Presentation/Choreographer.cs
   dotnet build SubTerra.csproj
+  # Sans cela, Godot joue et montre les ressources telles qu'il les a importées la dernière fois.
+  godot-mono --headless --import
 }
 
 film() {
@@ -31,8 +31,8 @@ film() {
   SWAY=$!; trap 'kill $SWAY' EXIT
   for _ in $(seq 50); do [ -s "$W/ecran" ] && break; sleep 0.1; done
   export WAYLAND_DISPLAY=$(cat "$W/ecran") XDG_DATA_HOME="$W/data"; unset DISPLAY
-  # Godot se bloque parfois en quittant : délai court, et un second essai.
-  un() { local lim=$(( $1 > 30 ? 45 : 20 )) r=1; for _ in 1 2; do TRAILER_SHOT=$2 timeout -k 2 $lim godot-mono --path "$W/game" --display-driver wayland --resolution 1920x1080 --disable-vsync --fixed-fps $1 --write-movie "$W/out/$1/$2.avi" res://scenes/_trailer.tscn > "$W/out/$1/$2.log" 2>&1 && { r=0; break; }; done; echo "$2 : $([ $r = 0 ] && echo ok || echo ÉCHEC)"; return $r; }
+  # Godot se bloque parfois en quittant : délai court, et jusqu'à trois essais.
+  un() { local lim=$(( $1 > 30 ? 45 : 20 )) r=1; for _ in 1 2 3; do TRAILER_SHOT=$2 timeout -k 2 $lim godot-mono --path "$W/game" --display-driver wayland --resolution 1920x1080 --disable-vsync --fixed-fps $1 --write-movie "$W/out/$1/$2.avi" res://scenes/_trailer.tscn > "$W/out/$1/$2.log" 2>&1 && { r=0; break; }; done; echo "$2 : $([ $r = 0 ] && echo ok || echo ÉCHEC)"; return $r; }
   export -f un; printf '%s\n' "$@" | xargs -P 3 -I{} bash -c "un $fps {}"
 }
 
