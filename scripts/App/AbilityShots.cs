@@ -222,6 +222,44 @@ public partial class AbilityShots : Node
             await Shoot("zoom_pan");
         });
 
+        // A recorded game picked up just before a trap brings the Guide down: they walk
+        // onto the tile, and only then fall.
+        await Recorded("chute", 89, async () =>
+        {
+            Next();
+            await Wait(0.45f);
+            await Shoot("chute_marche");
+            await Wait(2.4f);
+            await Shoot("chute_a_terre");
+        });
+
+        // The same one at the eruption: the Sanctuary goes under, then the lava follows the
+        // galleries and takes the Guérisseuse.
+        await Recorded("lave", 252, async () =>
+        {
+            Next();
+            await Wait(5f);
+            await Shoot("lave_eruption");
+            Report("éruption");
+
+            for (var i = 0; i < 3; i++)
+            {
+                Next();
+                await Settle(2);
+            }
+
+            await Wait(1f);
+            Next();
+            await Wait(3.6f);
+            await Shoot("lave_guerisseuse");
+            await Wait(4f);
+            await Shoot("lave_coulee");
+            Report("coulée de lave");
+            Press(Key.V);
+            await Wait(1f);
+            await Shoot("lave_fps");
+        });
+
         // No game is played to its end here: the HUD is simply shown the ending.
         await Scenario("fin", ["guide", "gredin", "contremaitre"], async () =>
         {
@@ -278,7 +316,10 @@ public partial class AbilityShots : Node
         GetTree().Quit();
     }
 
-    private async System.Threading.Tasks.Task Scenario(string name, string[] sheets, Func<System.Threading.Tasks.Task> play)
+    private System.Threading.Tasks.Task Scenario(string name, string[] sheets, Func<System.Threading.Tasks.Task> play) =>
+        Scenario(name, () => Session.Solo(sheets, 7), play);
+
+    private async System.Threading.Tasks.Task Scenario(string name, Action sit, Func<System.Threading.Tasks.Task> play)
     {
         // SUBTERRA_ONLY=animations plays that scenario alone — for a recording, say.
         if (OS.GetEnvironment("SUBTERRA_ONLY") is { Length: > 0 } only && only != name)
@@ -287,7 +328,7 @@ public partial class AbilityShots : Node
         }
 
         GD.Print($"── {name} ──");
-        Session.Solo(sheets, 7);
+        sit();
 
         _table = GD.Load<PackedScene>("res://scenes/app/Main.tscn").Instantiate<AppRoot>();
         AddChild(_table);
@@ -298,6 +339,19 @@ public partial class AbilityShots : Node
         _table.QueueFree();
         await Settle(2);
     }
+
+    /// <summary>A scenario that picks up the trailer's game, that many commands in.</summary>
+    private async System.Threading.Tasks.Task Recorded(string name, int commands, Func<System.Threading.Tasks.Task> play)
+    {
+        var record = GameRecord.Decode(Godot.FileAccess.GetFileAsString("res://tools/trailer/partie.txt"))!;
+        _script = new Queue<string>(record.Commands.Skip(commands));
+        await Scenario(name, () => Session.PickUp(record with { Commands = [.. record.Commands.Take(commands)] }), play);
+    }
+
+    private Queue<string> _script = [];
+
+    /// <summary>Plays the recorded game's next command.</summary>
+    private void Next() => _table.Submit(CommandCodec.Decode(_script.Dequeue())!);
 
     private Explorer Explorer(int index) => _table.Game.Explorers[index];
 

@@ -25,6 +25,7 @@ public partial class Choreographer : Node3D
     private const float TileDropHeight = 2.4f;
     private const float FallTime = 0.3f;
     private const float FloatTime = 1.1f;
+    private const float SinkTime = 1.1f;
 
     /// <summary>After a die lands, a moment to read it before what it caused follows.</summary>
     private const float ReadTime = 0.35f;
@@ -76,6 +77,9 @@ public partial class Choreographer : Node3D
             cueClock = at;
             cued = true;
         }
+
+        // Who goes down in this playback: drawn lying already, they walk there standing.
+        var falling = new HashSet<ExplorerId>();
 
         // Several dice in one command — the curse doubles the Peril die — land side by side.
         var thrown = 0;
@@ -156,6 +160,22 @@ public partial class Choreographer : Node3D
 
                 case ExplorerWentDown down when tokens.ExplorerNode(down.Explorer) is { } meeple:
                     FallOver(meeple, clock);
+                    falling.Add(down.Explorer);
+                    clock += FallTime;
+                    break;
+
+                case TilesFlooded flooded:
+                    foreach (var pool in flooded.Cells.Select(board.FloodNode).OfType<Node3D>())
+                    {
+                        Temple.Rise(pool, clock);
+                    }
+
+                    // Whoever stands there goes once it is round their feet, not once it is still.
+                    clock += Temple.FloodTime / 2f;
+                    break;
+
+                case ExplorerKilled killed when killed.Cell != tokens.SeenFrom && tokens.Likeness(killed.Explorer) is { } lost:
+                    Sink(lost, clock);
                     clock += FallTime;
                     break;
 
@@ -169,7 +189,7 @@ public partial class Choreographer : Node3D
         {
             if (tokens.ExplorerNode(explorer) is { } meeple)
             {
-                Walk(meeple, walk);
+                Walk(meeple, walk, standing: falling.Contains(explorer));
             }
         }
 
@@ -222,9 +242,17 @@ public partial class Choreographer : Node3D
     /// Puts a meeple back where its walk began and steps it along, square by square,
     /// keeping whatever offset its tile gave it now so it lands on its own spot.
     /// </summary>
-    private static void Walk(Node3D meeple, List<(float At, Cell From, Cell To)> walk)
+    /// <param name="standing">It only goes down later in the playback: it walks on its
+    /// base, not at the height it will lie at.</param>
+    private static void Walk(Node3D meeple, List<(float At, Cell From, Cell To)> walk, bool standing)
     {
         var offset = meeple.Position - BoardView.ToWorld(walk[^1].To);
+
+        if (standing)
+        {
+            offset.Y = 0f;
+        }
+
         meeple.Position = BoardView.ToWorld(walk[0].From) + offset;
 
         var tween = meeple.CreateTween();
@@ -304,13 +332,13 @@ public partial class Choreographer : Node3D
         var lying = meeple.RotationDegrees;
         var restingAt = meeple.Position;
         meeple.RotationDegrees = Vector3.Zero;
-        meeple.Position = restingAt + new Vector3(0f, 0.6f, 0f);
+        meeple.Position = restingAt with { Y = 0f };
 
         var tween = meeple.CreateTween();
         tween.TweenInterval(at);
-        tween.SetParallel();
+        // Not SetParallel: it would run the fall alongside the wait, not after it.
         tween.TweenProperty(meeple, "rotation_degrees", lying, FallTime).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
-        tween.TweenProperty(meeple, "position", restingAt, FallTime).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        tween.Parallel().TweenProperty(meeple, "position", restingAt, FallTime).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
     }
 
     /// <summary>A Guardian that is no more: a stand-in crumbles down into the floor.</summary>
@@ -322,10 +350,20 @@ public partial class Choreographer : Node3D
 
         var tween = ghost.CreateTween();
         tween.TweenInterval(at);
-        tween.SetParallel();
         tween.TweenProperty(ghost, "position:y", -2.4f, FallTime * 2f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
-        tween.TweenProperty(ghost, "rotation_degrees", new Vector3(14f, 40f, 9f), FallTime * 2f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
-        tween.Chain().TweenCallback(Callable.From(ghost.QueueFree));
+        tween.Parallel().TweenProperty(ghost, "rotation_degrees", new Vector3(14f, 40f, 9f), FallTime * 2f).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        tween.TweenCallback(Callable.From(ghost.QueueFree));
+    }
+
+    /// <summary>An Explorer the lava has caught goes under where they stood.</summary>
+    private void Sink(Node3D lost, float at)
+    {
+        AddChild(lost);
+
+        var tween = lost.CreateTween();
+        tween.TweenInterval(at);
+        tween.TweenProperty(lost, "position:y", -2.2f, SinkTime).SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.In);
+        tween.TweenCallback(Callable.From(lost.QueueFree));
     }
 
     /// <summary>Hearts lost or regained, rising off whoever they belong to.</summary>

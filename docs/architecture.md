@@ -220,6 +220,8 @@ manette, vérifie ce que chacun fait et sort en erreur sinon. `BoardView` passe 
 qui implémente `ITileEventListener` les événements qui nomment sa case — le piège
 à pics donne son coup, les Ruines voient leurs éboulis tomber ou disparaître — et
 une tuile `IRubbleAwareTile` se recale sur `GameState.Rubble` à chaque redessin.
+Une case de `GameState.Flooded` est remplie de lave (`Temple.Flood`) ; le
+`Choreographer` la fait monter à son moment, puis y enfonce qui s'y trouvait.
 
 Deux vues, purement locales — chaque machine choisit la sienne, rien ne circule.
 La **vue du dessus** cadre le temple entier ; la **vue à la première personne**

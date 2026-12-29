@@ -282,6 +282,85 @@ public static class Temple
         to.AddChild(light);
     }
 
+    // ── The eruption ────────────────────────────────────────────────────────
+
+    /// <summary>How long the lava takes to fill a tile.</summary>
+    public const float FloodTime = 0.9f;
+
+    /// <summary>Up to an Explorer's shins, well under the broken tops of the walls: the
+    /// passages still read from above.</summary>
+    private const float FloodLevel = 0.34f;
+
+    /// <summary>The first of it, as it wells up in the middle of the floor.</summary>
+    private static readonly Vector3 FloodFrom = new(0.15f, 0.08f, 0.15f);
+
+    private const float FloodGlow = 3f;
+
+    /// <summary>
+    /// The lava standing in a tile the Volcano has taken. It has a thickness, so that an
+    /// open passage shows a front rather than the edge of a sheet.
+    /// </summary>
+    /// <param name="shut">The tile's walled sides, in its own frame. The lava stops inside
+    /// the rock there: the walls stand back at their foot, and it would show under them.</param>
+    public static Node3D Flood(IReadOnlyList<Vector3> shut)
+    {
+        // A hair short of the tile where it runs on, so that two pools never share a face.
+        float Reach(Vector3 side) => shut.Any(wall => wall.Dot(side) > 0.9f) ? 1.15f : BoardView.TileSize / 2f - 0.01f;
+
+        var (west, east) = (-Reach(Vector3.Left), Reach(Vector3.Right));
+        var (north, south) = (-Reach(Vector3.Forward), Reach(Vector3.Back));
+        var flood = new Node3D { Name = "Flood" };
+
+        // On the floor and no lower, or it would show under the outer walls. Held from its
+        // foot, so that it can be grown out of the floor.
+        var foot = new Node3D { Name = "Foot", Position = Vector3.Up * 0.01f };
+        flood.AddChild(foot);
+        foot.AddChild(new MeshInstance3D
+        {
+            Name = "Pool",
+            Mesh = new BoxMesh { Size = new Vector3(east - west, FloodLevel, south - north) },
+            Position = new Vector3((east + west) / 2f, FloodLevel / 2f, (south + north) / 2f),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            MaterialOverride = Once("Flood", () =>
+            {
+                var lava = Shaded("lava");
+                lava.SetShaderParameter("scale", 0.9f);
+                lava.SetShaderParameter("crust", 0.3f);
+                lava.SetShaderParameter("energy", 1.5f);
+                lava.SetShaderParameter("flow", 0.12f);
+                return lava;
+            }),
+        });
+        // No shadow: a whole temple can go under, and it lights from everywhere at once.
+        flood.AddChild(new OmniLight3D
+        {
+            Name = "Glow",
+            Position = Vector3.Up,
+            LightColor = Palette.LavaGlow,
+            LightEnergy = FloodGlow,
+            OmniRange = 4.5f,
+        });
+        return flood;
+    }
+
+    /// <summary>Wells a tile's lava up out of the floor, <paramref name="at"/> seconds from now.</summary>
+    public static Tween Rise(Node3D flood, float at)
+    {
+        var glow = flood.GetNode<OmniLight3D>("Glow");
+        var foot = flood.GetNode<Node3D>("Foot");
+        foot.Scale = FloodFrom;
+        flood.Visible = false;
+        glow.LightEnergy = 0f;
+
+        var tween = flood.CreateTween();
+        tween.TweenInterval(at);
+        tween.TweenCallback(Callable.From(() => flood.Visible = true));
+        tween.TweenProperty(foot, "scale", Vector3.One, FloodTime)
+            .SetTrans(Tween.TransitionType.Cubic).SetEase(Tween.EaseType.Out);
+        tween.Parallel().TweenProperty(glow, "light_energy", FloodGlow, FloodTime * 0.5f);
+        return tween;
+    }
+
     // ── Around the temple ───────────────────────────────────────────────────
 
     /// <summary>The lake of lava the whole temple stands over, dying out into the dark.</summary>

@@ -59,7 +59,10 @@ public partial class BoardView : Node3D
     /// light bouncing round it does not have to be worked out again.</summary>
     private readonly Dictionary<Cell, Look> _looks = [];
 
-    private sealed record Look(PlacedTile Tile, bool Buried, int Keys, int Unopened, int Breached);
+    private sealed record Look(PlacedTile Tile, bool Buried, int Keys, int Unopened, int Breached, bool Flooded);
+
+    /// <summary>The lava standing in the tile on <paramref name="cell"/>, if it went under.</summary>
+    public Node3D? FloodNode(Cell cell) => TileNode(cell)?.GetNodeOrNull<Node3D>("Flood");
 
     /// <summary>The node drawing the tile on <paramref name="cell"/>, if there is one.</summary>
     public Node3D? TileNode(Cell cell) => _tileNodes.GetValueOrDefault(cell);
@@ -121,12 +124,15 @@ public partial class BoardView : Node3D
     /// changes, so it still matches the board after a redraw that is about someone
     /// else's turn entirely.
     /// </param>
+    /// <param name="flooded">Every cell the lava has taken, straight from
+    /// <c>GameState.Flooded</c>.</param>
     public void Render(
         TempleBoard board,
         (Cell Cell, PlacedTile Tile)? pending = null,
         IReadOnlyList<GameEvent>? justHappened = null,
         IReadOnlySet<Cell>? rubble = null,
-        (Cell Hall, int Keys)? sanctuary = null)
+        (Cell Hall, int Keys)? sanctuary = null,
+        IReadOnlySet<Cell>? flooded = null)
     {
         foreach (var breach in GetChildren().Where(child => !_tileNodes.ContainsValue((Node3D)child)))
         {
@@ -152,7 +158,8 @@ public partial class BoardView : Node3D
                 rubble?.Contains(cell) ?? false,
                 sanctuary is { } lit && lit.Hall == cell ? lit.Keys : 0,
                 Unopened(cell, tile, laid, board.Demolished),
-                Breached(cell, tile, board.Demolished));
+                Breached(cell, tile, board.Demolished),
+                flooded?.Contains(cell) ?? false);
 
             // Something happening here starts from a fresh tile, whatever the last one was
             // in the middle of.
@@ -175,7 +182,7 @@ public partial class BoardView : Node3D
     /// look at the tiles one by one.</summary>
     internal Node3D Lay(Cell cell, PlacedTile tile, bool buried = false, int keys = 0, IReadOnlyCollection<CellEdge>? demolished = null)
     {
-        AddTile(cell, new Look(tile, buried, keys, Unopened(cell, tile, [], demolished ?? []), Breached(cell, tile, demolished ?? [])), justHappened: null);
+        AddTile(cell, new Look(tile, buried, keys, Unopened(cell, tile, [], demolished ?? []), Breached(cell, tile, demolished ?? []), Flooded: false), justHappened: null);
         return _tileNodes[cell];
     }
 
@@ -321,6 +328,12 @@ public partial class BoardView : Node3D
         }
 
         SetKeys(node, look.Keys);
+
+        if (look.Flooded)
+        {
+            node.AddChild(Temple.Flood(shut));
+        }
+
         Roof(node);
 
         // Snapped to the board's truth first, so the animation an event triggers

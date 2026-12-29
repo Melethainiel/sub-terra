@@ -27,6 +27,8 @@ public partial class TokenView : Node3D
             ? viewer.Cell
             : (Cell?)null;
 
+        SeenFrom = throughTheEyesOf is { } seer ? game.Explorers[seer.Value].Cell : null;
+
         foreach (var child in GetChildren())
         {
             child.QueueFree();
@@ -52,6 +54,7 @@ public partial class TokenView : Node3D
                 Palette.For(explorer.Id),
                 offset: Fan(rank),
                 lying: explorer.IsDown);
+            _lastSeen[explorer.Id] = (FigureFor(explorer), _explorerNodes[explorer.Id].Transform);
 
             if (explorer.IsShielded)
             {
@@ -66,7 +69,8 @@ public partial class TokenView : Node3D
             _guardianNodes.Add((AddFigure($"Guardian_{index}", GuardianFigure, Miniature.GuardianBase, cell, livery: null, offset: Fan(4 + index), ring: Palette.Guardian), cell));
         }
 
-        foreach (var (cell, _) in game.Board.Tiles)
+        // What lay on a tile goes under with it.
+        foreach (var cell in game.Board.Tiles.Keys.Where(cell => !game.Flooded.Contains(cell)))
         {
             foreach (var (item, index) in game.ItemsOn(cell).Select((item, index) => (item, index)))
             {
@@ -98,6 +102,28 @@ public partial class TokenView : Node3D
             : ExplorerFigure;
 
     private readonly Dictionary<ExplorerId, Node3D> _explorerNodes = [];
+
+    /// <summary>What each explorer was last drawn as, and where: once the lava has them,
+    /// the game no longer draws them at all.</summary>
+    private readonly Dictionary<ExplorerId, (string Figure, Transform3D At)> _lastSeen = [];
+
+    /// <summary>The cell the camera looks out from, in first person.</summary>
+    public Cell? SeenFrom { get; private set; }
+
+    /// <summary>A stand-in for an explorer the lava has just taken, where they stood —
+    /// none for one never drawn here. It is the caller's to add and to free.</summary>
+    public Node3D? Likeness(ExplorerId explorer)
+    {
+        if (!_lastSeen.TryGetValue(explorer, out var seen))
+        {
+            return null;
+        }
+
+        var colour = Palette.For(explorer);
+        var likeness = Miniature.Stand(seen.Figure, Miniature.ExplorerBase, colour, colour);
+        likeness.Transform = seen.At;
+        return likeness;
+    }
 
     private readonly List<(Node3D Node, Cell Cell)> _guardianNodes = [];
 

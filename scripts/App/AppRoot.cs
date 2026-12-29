@@ -698,7 +698,7 @@ public partial class AppRoot : Node3D
         }
 
         _option = option;
-        _board.Render(Game.Board, Previewed(), rubble: Game.Rubble, sanctuary: Sanctuary());
+        _board.Render(Game.Board, Previewed(), rubble: Game.Rubble, sanctuary: Sanctuary(), flooded: Game.Flooded);
         _tokens.Render(Game, _view.Inside ? Due : null, Stirring());
         _hud.Highlight(_option);
         AimAtAnswer();
@@ -741,7 +741,7 @@ public partial class AppRoot : Node3D
 
         _hand.CatchUp(Mine);
 
-        _board.Render(Game.Board, Previewed(), justHappened, Game.Rubble, Sanctuary());
+        _board.Render(Game.Board, Previewed(), justHappened, Game.Rubble, Sanctuary(), Game.Flooded);
         _soundscape.Mood(Game);
         _tokens.Render(Game, _view.Inside ? Due : null, Stirring());
 
